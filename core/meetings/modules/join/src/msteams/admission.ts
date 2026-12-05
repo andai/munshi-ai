@@ -78,6 +78,30 @@ export async function checkForTeamsAdmissionSilent(page: Page): Promise<boolean>
   return await checkForAdmissionIndicators(page);
 }
 
+async function anyVisible(page: Page, selectors: string[]): Promise<boolean> {
+  for (const selector of selectors) {
+    try {
+      if (await page.locator(selector).isVisible()) return true;
+    } catch {}
+  }
+  return false;
+}
+
+/**
+ * One lobby poll tick: which indicators match now, logged as one line of booleans (no names, no
+ * text), so a bot that misses its admission can be diagnosed from its log.
+ */
+async function observeLobbyTick(
+  page: Page,
+  joinNowButtons: string[]
+): Promise<{ lobbyText: boolean; joinNow: boolean; leave: boolean }> {
+  const lobbyText = await page.locator(teamsWaitingRoomIndicators[0]).isVisible().catch(() => false);
+  const joinNow = await anyVisible(page, joinNowButtons);
+  const leave = await checkForAdmissionIndicators(page);
+  log(`teams-admission-tick lobbyText=${lobbyText} joinNow=${joinNow} leave=${leave}`);
+  return { lobbyText, joinNow, leave };
+}
+
 export async function waitForTeamsMeetingAdmission(
   page: Page,
   timeout: number,
@@ -185,21 +209,20 @@ export async function waitForTeamsMeetingAdmission(
           await page.waitForTimeout(500);
         }
 
-        // Check if we're still in waiting room using visibility
-        const lobbyTextStillVisible = await page.locator(teamsWaitingRoomIndicators[0]).isVisible();
+        // Which indicators match on this tick (logged as booleans).
+        const tick = await observeLobbyTick(page, joinNowButtons);
+        const stillWaiting = tick.lobbyText || tick.joinNow;
 
-        let joinNowButtonStillVisible = false;
-        for (const selector of joinNowButtons) {
-          try {
-            const isVisible = await page.locator(selector).isVisible();
-            if (isVisible) {
-              joinNowButtonStillVisible = true;
-              break;
-            }
-          } catch {}
+        // A visible, enabled Leave button is admission even while a lobby indicator is still in
+        // the DOM (as on Meet, admission is checked before the lobby). A rejection still wins.
+        if (stillWaiting && tick.leave) {
+          if (await checkForTeamsRejection(page)) {
+            log("🚨 Bot was rejected from the Teams meeting by admin");
+            throw new AdmissionError("denial", "Bot admission was rejected by meeting admin");
+          }
+          log("✅ Bot was admitted to the Teams meeting: Leave button visible while a lobby indicator lingers");
+          return true;
         }
-
-        const stillWaiting = lobbyTextStillVisible || joinNowButtonStillVisible;
 
         if (!stillWaiting) {
           log("Teams waiting room indicator disappeared - checking if bot was admitted or rejected...");
@@ -212,10 +235,9 @@ export async function waitForTeamsMeetingAdmission(
             throw new AdmissionError("denial", "Bot admission was rejected by meeting admin");
           }
 
-          // Check for admission indicators since waiting room disappeared and no rejection found
-          const leaveButtonNowFound = await checkForAdmissionIndicators(page);
-
-          if (leaveButtonNowFound) {
+          // Admission indicators since the waiting room disappeared and no rejection was found
+          // (this tick's Leave check).
+          if (tick.leave) {
             log(`✅ Bot was admitted to the Teams meeting: Leave button confirmed`);
             return true;
           } else {
@@ -331,16 +353,15 @@ export async function waitForTeamsMeetingAdmission(
               await clearAvConfirmModalAndRejoin(page);
               await page.waitForTimeout(500);
             }
-            const stillInLobby = await page.locator(teamsWaitingRoomIndicators[0]).isVisible().catch(() => false);
-            if (!stillInLobby) {
-              const admittedNow = await checkForAdmissionIndicators(page);
-              if (admittedNow) {
-                log("✅ Bot was admitted from the lobby!");
-                return true;
-              }
+            const lobbyTick = await observeLobbyTick(page, joinNowButtons);
+            if (!lobbyTick.lobbyText || lobbyTick.leave) {
               const rejectedNow = await checkForTeamsRejection(page);
               if (rejectedNow) {
                 throw new AdmissionError("denial", "Bot admission was rejected by meeting admin");
+              }
+              if (lobbyTick.leave) {
+                log("✅ Bot was admitted from the lobby!");
+                return true;
               }
             }
             await page.waitForTimeout(2000);

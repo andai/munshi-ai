@@ -27,18 +27,24 @@ function check(name: string, ok: boolean, detail?: string) {
   else { console.log(`  \x1b[31mFAIL\x1b[0m  ${name}${detail ? ` — ${detail}` : ""}`); failed++; }
 }
 
-/** A page whose world is a set of currently-visible selectors, mutable mid-test. */
-function makePage(isVisible: (sel: string) => boolean): any {
+/** A page whose world is a set of currently-visible selectors, mutable mid-test. `onWait` runs on
+ *  every `waitForTimeout` (one lobby poll tick); `ariaDisabled` answers `getAttribute`. */
+function makePage(
+  isVisible: (sel: string) => boolean,
+  onWait: (ms: number) => void = () => {},
+  ariaDisabled: (sel: string) => string | null = () => null,
+): any {
   const locator = (sel: string): any => ({
     first: () => locator(sel),
     isVisible: async () => isVisible(sel),
+    getAttribute: async (name: string) => (name === "aria-disabled" ? ariaDisabled(sel) : null),
     click: async () => {},
     count: async () => 0,
   });
   return {
     locator,
     getByRole: (_role: string, _opts?: any) => locator(`role:${_role}`),
-    waitForTimeout: async (_ms: number) => {},
+    waitForTimeout: async (ms: number) => { onWait(ms); },
     evaluate: async (fn: any, arg?: any) => {
       (globalThis as any).document = { body: { innerText: "" } };
       try { return fn(arg); } finally { delete (globalThis as any).document; }
@@ -48,6 +54,22 @@ function makePage(isVisible: (sel: string) => boolean): any {
 
 const LOBBY = "Someone will let you in shortly";
 const DENIED = "Sorry, but you were denied";
+
+/** Waits advance a virtual clock, so lobby timeouts run instantly. */
+function virtualClock() {
+  const real = Date.now;
+  let offset = 0;
+  Date.now = () => real() + offset;
+  return { advance: (ms: number) => { offset += ms; }, restore: () => { Date.now = real; } };
+}
+
+/** The log lines (`console.log`) written until `stop()`. */
+function captureLog() {
+  const lines: string[] = [];
+  const real = console.log;
+  console.log = (...args: any[]) => { lines.push(args.map(String).join(" ")); };
+  return { stop: () => { console.log = real; return lines; } };
+}
 
 async function outcomeOf(run: Promise<unknown>): Promise<string> {
   try { await run; return "resolved"; }
@@ -83,6 +105,73 @@ async function main() {
     const got = await outcomeOf(waitForTeamsMeetingAdmission(page, 0, cfg));
     check("lobby timeout → AdmissionError('lobby_timeout') — the legit retry stays a retry",
       got === "AdmissionError:lobby_timeout", got);
+  }
+
+  console.log("\n=== Finding J: a visible, enabled Leave button wins over a stale lobby indicator ===");
+  {
+    // The run-33 facts: the bot waits in the lobby, then the Leave button appears (admission).
+    // Hypothesis for run 32: the lobby text stayed in the DOM after that, so the old loop, which
+    // looked for Leave only once every lobby indicator was gone, kept waiting until it gave up.
+    resetEscalation();
+    const clock = virtualClock();
+    let ticks = 0;
+    let ticksAfterLeave = -1;
+    const leaveAfter = 5;
+    const page = makePage(
+      (sel) => {
+        if (sel.includes(LOBBY)) return true; // never goes away
+        if (sel === 'button[id="hangup-button"]') return ticks >= leaveAfter;
+        return false;
+      },
+      (ms) => { clock.advance(ms); ticks++; if (ticks > leaveAfter) ticksAfterLeave++; },
+    );
+    const lines = captureLog();
+    const got = await outcomeOf(waitForTeamsMeetingAdmission(page, 120_000, cfg));
+    const logged = lines.stop();
+    clock.restore();
+    check("lobby text still visible + Leave visible and enabled → admitted", got === "resolved", got);
+    check("…within one tick of the Leave button appearing", ticksAfterLeave <= 1,
+      `ticks after Leave appeared: ${ticksAfterLeave}`);
+    const tickLines = logged.filter((l) => l.includes("teams-admission-tick"));
+    check("…every lobby poll tick logged its indicators", tickLines.length >= leaveAfter,
+      `tick lines: ${tickLines.length}`);
+    check("…as booleans only",
+      tickLines.length > 0 && tickLines.every((l) => /"msg":"teams-admission-tick lobbyText=(true|false) joinNow=(true|false) leave=(true|false)"/.test(l)),
+      tickLines[0] ?? "(none)");
+    check("…and the last tick saw lobbyText=true leave=true",
+      /lobbyText=true joinNow=false leave=true/.test(tickLines[tickLines.length - 1] ?? ""), tickLines[tickLines.length - 1]);
+  }
+  {
+    resetEscalation();
+    const clock = virtualClock();
+    // A Leave control that is shown but disabled is not admission: the bot keeps waiting.
+    const page = makePage(
+      (sel) => sel.includes(LOBBY) || sel === 'button[id="hangup-button"]',
+      (ms) => clock.advance(ms),
+      (sel) => (sel === 'button[id="hangup-button"]' ? "true" : null),
+    );
+    const got = await outcomeOf(waitForTeamsMeetingAdmission(page, 20_000, cfg));
+    clock.restore();
+    check("lobby text + a disabled Leave button → still waiting (lobby_timeout)",
+      got === "AdmissionError:lobby_timeout", got);
+  }
+  {
+    resetEscalation();
+    const clock = virtualClock();
+    // The rejection check still comes before any admission verdict.
+    let ticks = 0;
+    const page = makePage(
+      (sel) => {
+        if (sel.includes(LOBBY)) return true;
+        if (sel === 'button[id="hangup-button"]' || sel.includes(DENIED)) return ticks >= 3;
+        return false;
+      },
+      (ms) => { clock.advance(ms); ticks++; },
+    );
+    const got = await outcomeOf(waitForTeamsMeetingAdmission(page, 120_000, cfg));
+    clock.restore();
+    check("Leave and a denial both visible → denial (rejection checked first)",
+      got === "AdmissionError:denial", got);
   }
 
   console.log("\n=== an UNTYPED failure still reads as a plain Error (no over-typing) ===");
