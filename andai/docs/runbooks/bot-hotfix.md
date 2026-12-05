@@ -9,6 +9,19 @@ keep running on the image they started with.
 
 The canary alert usually triggers this (`canaries.md`), and the next canary confirms the fix.
 
+**Not every failed join needs a hotfix.** Google Meet's bot check (the bot sent off to a Google
+marketing page before the lobby) is Google refusing this guest, not a changed join page. The bot
+detects it, reports `meet_bot_check_rejected` and never types into that page; andai shows the
+meeting as `blocked_by_policy`. The policy for it:
+
+- munshi.ai does **not** re-dispatch automatically, and the bot does not retry; the user may paste
+  the link again in a few minutes;
+- a canary that bounces counts as a failed run, so two bounces in a row open the canary alert;
+- repeated bounces from one host, in canaries or users' meetings (`docker logs` of a bot container
+  shows "Google's bot check turned the guest away"), are an operator signal: the host's outbound
+  address may be flagged. No bot change gets past the check, and none should be attempted; look
+  at the host's address and traffic instead.
+
 ## 1. Build the hotfix image
 
 On a checkout of the release that runs (`git checkout v<VERSION>` or the deployed commit), apply

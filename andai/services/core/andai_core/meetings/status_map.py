@@ -56,6 +56,7 @@ STOPPED_BEFORE_ADMISSION = "stopped_before_admission"
 POLICY_MARKERS = (
     "teams_join_disabled",
     "zoom_requires_rtms",
+    "meet_bot_check_rejected",
     "blocks automated browser joins",
     "automated bots",
     "anti-bot",
