@@ -79,6 +79,8 @@ class Watched:
     started_at: datetime | None
     key: str | None = field(default=None, repr=False)
     transcript_state: str = "none"
+    # When `status` last changed (0022); None only for a Watched built without a row.
+    status_changed_at: datetime | None = None
 
 
 def watched(engine: Engine, keyring: Keyring, actor: Actor, meeting_id: uuid.UUID) -> Watched:
@@ -102,6 +104,7 @@ def watched(engine: Engine, keyring: Keyring, actor: Actor, meeting_id: uuid.UUI
             started_at=meeting.started_at,
             key=key,
             transcript_state=meeting.transcript_state,
+            status_changed_at=meeting.status_changed_at,
         )
 
 

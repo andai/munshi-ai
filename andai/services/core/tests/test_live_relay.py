@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -210,6 +211,12 @@ class World:
                 assert response.headers["x-accel-buffering"] == "no"
                 yield Events(response)
 
+    def status_changed_at(self) -> datetime:
+        with transaction(self.engine, org_id=self.org.owner.org_id) as tx:
+            return tx.execute(
+                text("SELECT status_changed_at FROM meetings WHERE id = :m"), {"m": self.meeting_id}
+            ).scalar_one()
+
     def set_row(self, **values) -> None:
         assignments = ", ".join(f"{k} = :{k}" for k in values)
         with transaction(self.engine, org_id=self.org.owner.org_id) as tx:
@@ -281,7 +288,7 @@ def test_status_and_transcript_reach_the_viewer_reshaped(world: World) -> None:
     with world.stream("lead") as events:
         assert events.next() == ("status", {
             "status": "dispatching", "failure_reason": None, "end_reason": None,
-            "admit_instructions": None, "at": world.harness.clock().isoformat(),
+            "admit_instructions": None, "at": world.status_changed_at().isoformat(),
         })
         conn = world.stub.subscribed()
         assert conn.key == world.key
@@ -352,6 +359,43 @@ def test_status_and_transcript_reach_the_viewer_reshaped(world: World) -> None:
         str(pid) not in json.dumps({k: v for k, v in d.items() if k != "at"})
         for _, d in events.received
     )
+
+
+def test_status_times_are_when_the_status_changed_not_when_the_viewer_opened(world: World) -> None:
+    """04-08 F-5: a viewer who opens the page later sees when the status changed, from andai's
+    row, not the moment their stream started."""
+    gateway, pid = world.harness.gateway, world.platform_id
+    changed = datetime(2026, 10, 29, 9, 30, tzinfo=UTC)
+    # Two writes: the trigger sets the time on the status change itself.
+    world.set_row(status="awaiting_admission")
+    world.set_row(status_changed_at=changed)
+    gateway.set(pid, status="awaiting_admission")
+    world.harness.clock.now = changed + timedelta(minutes=7)
+
+    with world.stream("lead") as events:
+        name, first = events.next()
+        assert (name, first["status"]) == ("status", "awaiting_admission")
+        assert datetime.fromisoformat(first["at"]) == changed
+        conn = world.stub.subscribed()
+
+        # The reconciler wrote `recording` before the platform's frame reached this relay: the
+        # frame carries the row's change time.
+        admitted = changed + timedelta(minutes=2)
+        world.set_row(status="recording")
+        world.set_row(status_changed_at=admitted)
+        gateway.set(pid, status="active", start_time="2026-10-29T09:32:00")
+        world.stub.push(conn, status_frame(pid, "active"))
+        name, data = events.next()
+        assert (data["status"], datetime.fromisoformat(data["at"])) == ("recording", admitted)
+
+        # The platform ended it and the row still trails: the time the relay saw it.
+        gateway.set(pid, status="completed", completion_reason="stopped",
+                    end_time="2026-10-29T09:36:00")
+        world.stub.push(conn, status_frame(pid, "completed"))
+        name, done = events.next()
+        assert (done["status"], datetime.fromisoformat(done["at"])) == (
+            "done", world.harness.clock.now
+        )
 
 
 def test_a_failure_carries_its_reason(world: World) -> None:

@@ -42,6 +42,7 @@ from sqlalchemy import (
     CheckConstraint,
     Computed,
     DateTime,
+    FetchedValue,
     Float,
     ForeignKey,
     ForeignKeyConstraint,
@@ -594,6 +595,15 @@ class Meeting(Base):
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # When `status` last changed: set by the database on insert and by the trigger
+    # `trg_meetings_status_changed_at` on every status change (0022), never by andai's code, so
+    # every writer (core, worker, intake) agrees. Re-read after each flush.
+    status_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        server_onupdate=FetchedValue(),
     )
     title: Mapped[str | None] = mapped_column(Text)
     # fold(title), the form search reads; written with `title` by `meetings.title.set_title` only.

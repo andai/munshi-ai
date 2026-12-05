@@ -6,6 +6,7 @@ after the access check andai-core opens one gateway WebSocket (`/ws`) for this v
 org's key, subscribes to the meeting (`{platform, native_id}`) and re-shapes what arrives:
 
     event: status    {status, failure_reason, end_reason, admit_instructions, at}
+                     (`at`: when the status changed, andai's `status_changed_at`)
     event: segment   a transcript segment in andai's shape (`transcript.py`)
     event: retract   {ids: [segment id, ...]}   (pending drafts the platform withdrew)
     event: error     {code: "live_unavailable" | "access_revoked", detail}
@@ -23,7 +24,9 @@ org's key, subscribes to the meeting (`{platform, native_id}`) and re-shapes wha
   only say that something changed. Each one for this meeting is resolved by reading the platform
   meeting (`GET /meetings/{id}`) and mapping it through `status_map`, so a failure carries its
   `JoinFailureReason`. The same read runs once right after the subscription, to catch a change
-  that happened before it. A status is sent only when it differs from the last one sent.
+  that happened before it. A status is sent only when it differs from the last one sent. Its `at`
+  is the row's `status_changed_at` (re-read when the platform reports a new status); while the row
+  still trails the platform, the moment the relay saw the change.
 * Transcript: every transcript frame shape (`segments_of_frame`) and `transcript_retract`. A
   segment is sent again only when it changed (the bot and the collector both publish it).
 * Frames that name another platform meeting are dropped: the principal's user-wide channel carries
@@ -46,6 +49,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime
 
 import anyio.to_thread
 from fastapi.responses import StreamingResponse
@@ -130,8 +134,14 @@ class Relay:
     # ── events ──
 
     def _status(
-        self, status: str, failure_reason: str | None, end_reason: str | None
+        self,
+        status: str,
+        failure_reason: str | None,
+        end_reason: str | None,
+        at: datetime | None = None,
     ) -> str | None:
+        """The `status` event when the status changed since the last one sent. `at` is when it
+        changed (andai's `status_changed_at`); without one, the moment this relay saw it."""
         current = (status, failure_reason, end_reason)
         if current == self.last:
             return None
@@ -148,7 +158,7 @@ class Relay:
                     if status == "awaiting_admission"
                     else None
                 ),
-                "at": self.services.clock().isoformat(),
+                "at": (at or self.services.clock()).isoformat(),
             },
         )
 
@@ -204,7 +214,10 @@ class Relay:
         else:
             mapped = map_platform(record)
             self.base = parse_time(record.get("start_time")) or self.base
-        chunk = self._status(mapped.status, mapped.failure_reason, mapped.end_reason)
+        current = (mapped.status, mapped.failure_reason, mapped.end_reason)
+        if current == self.last:
+            return [], mapped.terminal
+        chunk = self._status(*current, await self._changed_at(mapped.status))
         return ([chunk] if chunk else []), mapped.terminal
 
     async def _handle(self, frame: dict) -> tuple[list[str], bool]:
@@ -256,6 +269,14 @@ class Relay:
         except MeetingError:
             return None  # gone, or no longer readable
 
+    async def _changed_at(self, status: str) -> datetime | None:
+        """andai's time for a status the platform just reported: the row's `status_changed_at`
+        once the reconciler has written that status, else None (the row trails the platform)."""
+        reloaded = await self._reload()
+        if reloaded is None or reloaded.status != status:
+            return None
+        return reloaded.status_changed_at
+
     async def _still_allowed(self) -> bool:
         return await anyio.to_thread.run_sync(
             lambda: may_read(self.services.engine, self.actor, self.meeting.id)
@@ -303,7 +324,7 @@ class Relay:
 
     async def events(self) -> AsyncIterator[str]:
         m = self.meeting
-        first = self._status(m.status, m.failure_reason, m.end_reason)
+        first = self._status(m.status, m.failure_reason, m.end_reason, m.status_changed_at)
         if first:
             yield first
         if m.status in TERMINAL_STATUSES:
@@ -320,7 +341,7 @@ class Relay:
                 return
             self.meeting = m = reloaded
             self.base = m.started_at or self.base
-            chunk = self._status(m.status, m.failure_reason, m.end_reason)
+            chunk = self._status(m.status, m.failure_reason, m.end_reason, m.status_changed_at)
             if chunk:
                 yield chunk
             if m.status in TERMINAL_STATUSES:

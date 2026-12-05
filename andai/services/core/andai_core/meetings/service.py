@@ -261,6 +261,8 @@ def view(tx: Tx, actor: Actor, meeting: Meeting) -> dict:
         "ended_at": None if meeting.ended_at is None else meeting.ended_at.isoformat(),
         "created_at": meeting.created_at.isoformat(),
         "updated_at": meeting.updated_at.isoformat(),
+        # When the status last changed (the database's own record, 0022): what the page shows.
+        "status_changed_at": meeting.status_changed_at.isoformat(),
         "title": meeting.title,
         "attendees": list(meeting.attendees or []),
         "transcript_state": meeting.transcript_state,

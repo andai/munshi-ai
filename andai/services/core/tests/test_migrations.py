@@ -24,7 +24,7 @@ ALL_TABLES = (
     | set(INTAKE_TABLES)
     | set(ERASURE_TABLES)
 )
-HEAD = "0021"
+HEAD = "0022"
 
 
 def _tables(engine: Engine) -> set[str]:
@@ -1895,3 +1895,69 @@ def test_meeting_ids_keep_the_export_constraints(app_engine: Engine) -> None:
             select(ExportRequest.meeting_ids).where(ExportRequest.subject_user_id == member.user_id)
         ).all()
     assert rows == [[]]  # the default
+
+
+# ─── 0022: when a meeting's status last changed ────────────────────────────────────────────────
+
+
+def _status_time(engine: Engine) -> tuple:
+    """(status_changed_at column type, nullability, default; the trigger's name and timing; the
+    trigger function's existence)."""
+    with engine.connect() as conn:
+        column = conn.execute(
+            text(
+                "SELECT data_type, is_nullable, column_default FROM information_schema.columns"
+                " WHERE table_name = 'meetings' AND column_name = 'status_changed_at'"
+            )
+        ).first()
+        trigger = conn.execute(
+            text(
+                "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger"
+                " WHERE tgrelid = 'meetings'::regclass AND NOT tgisinternal"
+            )
+        ).all()
+        function = conn.execute(
+            text("SELECT to_regprocedure('andai_meeting_status_changed()')")
+        ).scalar()
+    return (None if column is None else tuple(column)), [tuple(t) for t in trigger], function
+
+
+def test_status_changed_at_downgrade_to_0021_and_upgrade_again(
+    migrated: Postgres, app_engine: Engine
+) -> None:
+    from conftest import role_org, seed_meeting
+
+    org = role_org(app_engine)
+    meeting = seed_meeting(app_engine, org.owner.org_id, org.owner.user_id, None, status="done")
+    config = alembic_config(migrated.owner_url)
+    engine = create_engine(migrated.superuser_url)
+    try:
+        column, triggers, function = _status_time(engine)
+        assert column == ("timestamp with time zone", "NO", "now()")
+        assert [name for name, _ in triggers] == ["trg_meetings_status_changed_at"]
+        assert "BEFORE UPDATE OF status ON public.meetings FOR EACH ROW" in triggers[0][1]
+        assert function is not None
+        at_head = (column, triggers, function)
+
+        command.downgrade(config, "0021")
+        assert _revision(engine) == "0021"
+        assert _status_time(engine) == (None, [], None)
+
+        # A meeting from before 0022 gets its last row change as its status time.
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE meetings SET updated_at = '2026-10-29T09:30:00+00' WHERE id = :m"),
+                {"m": meeting},
+            )
+
+        command.upgrade(config, "head")
+        assert _revision(engine) == HEAD
+        assert _status_time(engine) == at_head
+        with engine.connect() as conn:
+            changed = conn.execute(
+                text("SELECT status_changed_at = updated_at FROM meetings WHERE id = :m"),
+                {"m": meeting},
+            ).scalar()
+        assert changed is True
+    finally:
+        engine.dispose()
