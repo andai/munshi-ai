@@ -155,7 +155,7 @@ export function MeetingView({ id }: { id: string }) {
         const first = await getMeeting(id);
         if (!active) return;
         setLoaded({ state: "ready", meeting: first });
-        setChangedAt(first.updated_at);
+        setChangedAt(first.status_changed_at);
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiError && (err.status === 404 || err.status === 422)) setLoaded({ state: "missing" });
@@ -342,7 +342,7 @@ export function MeetingView({ id }: { id: string }) {
       <Meta meeting={m} />
       <StatusBadge status={m.status} changedAt={changedAt ?? m.updated_at} />
       {stopError && <FormAlert>{stopError}</FormAlert>}
-      {m.status === "failed" && <FailurePanel reason={m.failure_reason} />}
+      {m.status === "failed" && <FailurePanel reason={m.failure_reason} platform={m.platform} />}
       {m.status === "awaiting_admission" && m.admit_instructions && <AdmitInstructions text={m.admit_instructions} />}
       {(m.status === "done" || m.status === "cancelled") && ending && (
         <p className="text-sm text-muted-foreground" data-testid="meeting-ended">

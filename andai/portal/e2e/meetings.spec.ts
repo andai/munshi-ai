@@ -19,6 +19,7 @@ import {
   pollApiStatuses,
   recordBadgeStatuses,
   screenshots,
+  seedMeetings,
   signIn,
   test,
   uniqueEmail,
@@ -184,6 +185,70 @@ for (const [scenario, reason, title, text] of [
     if (scenario === "reject") await screenshots(page, "meeting-failed", testInfo);
   });
 }
+
+test("F-5: the badge shows when the status changed, not when the page was opened", async ({ page, openPage }, testInfo) => {
+  test.setTimeout(300_000);
+  const member = await newMember("Uma", testInfo);
+  await signIn(page, member);
+  // `hold` stays in the meeting (recording) for hold_s seconds unless stopped.
+  await sendBot(page, `${meetingLink("hold")}&hold_s=240`);
+  const id = await meetingIdOf(page);
+  const api = await apiAs(member);
+  try {
+    await expect(badge(page)).toHaveAttribute("data-status", "recording", { timeout: 60_000 });
+    await expect.poll(async () => (await (await api.get(`/api/v1/meetings/${id}`)).json()).status, { timeout: 15_000 }).toBe("recording");
+    const changedAt: string = (await (await api.get(`/api/v1/meetings/${id}`)).json()).status_changed_at;
+    expect(changedAt).toBeTruthy();
+
+    // A viewer who opens the meeting a minute later, with a stream of their own.
+    const sinceChange = Date.now() - Date.parse(changedAt);
+    if (sinceChange < 61_000) await page.waitForTimeout(61_000 - sinceChange);
+    const later = await openPage();
+    await signIn(later, member);
+    const openedAt = Date.now();
+    await later.goto(`/meetings/${id}`);
+    await expect(badge(later)).toHaveAttribute("data-status", "recording");
+    await expect(later.getByTestId("transcript-mode")).toHaveAttribute("data-mode", "live");
+    const shown = later.getByTestId("meeting-status-time").locator("time");
+    await expect.poll(async () => Date.parse((await shown.getAttribute("datetime")) ?? "")).toBe(Date.parse(changedAt));
+    const expected = await later.evaluate(
+      (iso) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(iso)),
+      changedAt,
+    );
+    await expect(shown).toHaveText(expected);
+    expect(openedAt - Date.parse(changedAt), "the page opened at least a minute after the change").toBeGreaterThanOrEqual(60_000);
+    testInfo.annotations.push({ type: "badge time vs page open (ms)", description: String(openedAt - Date.parse(changedAt)) });
+    await expectNoOverflow(later);
+  } finally {
+    await api.post(`/api/v1/meetings/${id}/stop`).catch(() => null);
+    await api.dispose();
+  }
+});
+
+test("F-3: Google's bot check on Meet is explained as a policy block with what to do", async ({ page }, testInfo) => {
+  const member = await newMember("Lea", testInfo);
+  const api = await apiAs(member);
+  const orgId: string = (await (await api.get("/api/v1/me")).json()).org.id;
+  await api.dispose();
+  const seeded = seedMeetings(orgId, [
+    { key: "bounced", requestedBy: member.id!, status: "failed", platform: "google_meet", failureReason: "blocked_by_policy" },
+    { key: "zoomWall", requestedBy: member.id!, status: "failed", platform: "zoom", failureReason: "blocked_by_policy" },
+  ]);
+
+  await signIn(page, member);
+  await page.goto(`/meetings/${seeded.meetings.bounced.id}`);
+  const panel = page.getByTestId("failure-panel");
+  await expect(panel).toHaveAttribute("data-reason", "blocked_by_policy");
+  await expect(panel).toContainText("Blocked by a meeting policy");
+  await expect(panel).toContainText("Google turned the bot away. Try again in a few minutes, or admit it from a different meeting.");
+  await expectNoOverflow(page);
+  await screenshots(page, "meeting-meet-bot-check", testInfo);
+
+  // The same reason on another platform keeps the general words.
+  await page.goto(`/meetings/${seeded.meetings.zoomWall.id}`);
+  await expect(panel).toContainText("do not allow the bot to join");
+  await expect(panel).not.toContainText("Google");
+});
 
 test("SC1: a link that is not a meeting link is refused on the form", async ({ page }, testInfo) => {
   const member = await newMember("Ivo", testInfo);

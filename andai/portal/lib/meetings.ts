@@ -111,6 +111,8 @@ export type Meeting = {
   ended_at: string | null;
   created_at: string;
   updated_at: string;
+  /** When the status last changed (set by andai's database for every writer). */
+  status_changed_at: string;
   title: string | null;
   attendees: Attendee[];
   transcript_state: TranscriptState;
@@ -143,7 +145,7 @@ export type Segment = {
   script?: Script;
 };
 
-/** One status as the live stream sends it; `at` is when andai-core saw the change. */
+/** One status as the live stream sends it; `at` is when the status changed. */
 export type StatusUpdate = {
   status: MeetingStatus;
   failure_reason: JoinFailureReason | null;
@@ -570,7 +572,7 @@ export function subscribeLive(id: string, handlers: LiveHandlers): () => void {
         failure_reason: meeting.failure_reason,
         end_reason: meeting.end_reason,
         admit_instructions: meeting.admit_instructions,
-        at: meeting.updated_at,
+        at: meeting.status_changed_at,
       });
       if (isTerminal(meeting.status)) return;
     } catch {

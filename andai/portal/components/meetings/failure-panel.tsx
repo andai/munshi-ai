@@ -4,8 +4,8 @@ import { failureCopy } from "@/components/meetings/display";
 
 // Why the bot could not join (or stay), in plain words for the meeting's JoinFailureReason.
 
-export function FailurePanel({ reason }: { reason: string | null }) {
-  const copy = failureCopy(reason);
+export function FailurePanel({ reason, platform }: { reason: string | null; platform?: string | null }) {
+  const copy = failureCopy(reason, platform);
   return (
     <section
       aria-labelledby="failure-title"

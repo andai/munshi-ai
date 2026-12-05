@@ -2,8 +2,9 @@ import { STATUS, clockTime, statusLabel, type Tone } from "@/components/meetings
 import type { MeetingStatus } from "@/lib/meetings";
 import { cn } from "@/lib/utils";
 
-// The meeting's status as a pill (a pulsing dot while it records) and when it last changed;
-// `StatusPill` is the same pill for a row in a list.
+// The meeting's status as a pill (a pulsing dot while it records) and when it last changed (the
+// meeting's `status_changed_at`, or the `at` of the live status that replaced it — never when the
+// page opened); `StatusPill` is the same pill for a row in a list.
 
 const TONE: Record<Tone, { pill: string; dot: string }> = {
   neutral: { pill: "bg-muted text-muted-foreground", dot: "bg-muted-foreground" },
@@ -33,9 +34,9 @@ export function StatusBadge({ status, changedAt }: { status: MeetingStatus; chan
         </span>
         {statusLabel(status)}
       </span>
-      {time && (
+      {time && changedAt && (
         <span className="text-xs text-muted-foreground" data-testid="meeting-status-time">
-          since {time}
+          since <time dateTime={changedAt}>{time}</time>
         </span>
       )}
     </div>
