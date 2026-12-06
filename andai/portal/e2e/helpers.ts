@@ -111,7 +111,9 @@ export async function createMember(
   expect(accepted.status(), await accepted.text()).toBe(200);
   await anonymous.dispose();
   const list = await (await admin.get("/api/v1/org/users")).json();
-  const id = list.users.find((u: { email: string }) => u.email === email)?.id;
+  // andai-core stores addresses in lower case; a label like "Lea" makes a mixed-case one here.
+  const id = list.users.find((u: { email: string }) => u.email === email.toLowerCase())?.id;
+  expect(id, `the member list has no ${email}`).toBeTruthy();
   return { email, password: PASSWORD, name: name || email, id };
 }
 

@@ -205,6 +205,7 @@ test("F-5: the badge shows when the status changed, not when the page was opened
     if (sinceChange < 61_000) await page.waitForTimeout(61_000 - sinceChange);
     const later = await openPage();
     await signIn(later, member);
+    await expect(later).toHaveURL(/\/$/);
     const openedAt = Date.now();
     await later.goto(`/meetings/${id}`);
     await expect(badge(later)).toHaveAttribute("data-status", "recording");
@@ -236,6 +237,7 @@ test("F-3: Google's bot check on Meet is explained as a policy block with what t
   ]);
 
   await signIn(page, member);
+  await expect(page).toHaveURL(/\/$/);
   await page.goto(`/meetings/${seeded.meetings.bounced.id}`);
   const panel = page.getByTestId("failure-panel");
   await expect(panel).toHaveAttribute("data-reason", "blocked_by_policy");
