@@ -46,6 +46,7 @@ function defaults(factory: Factory): Record<string, unknown> {
     confirmThreshold: manager.confirmThreshold,
     maxBufferDuration: manager.maxBufferDuration,
     idleTimeoutSec: manager.idleTimeoutSec,
+    speechEndFlushSec: manager.speechEndFlushSec,
     sampleRate: manager.sampleRate,
     silenceRmsThreshold: manager.silenceRmsThreshold,
   };
@@ -174,12 +175,39 @@ async function hardCap(factory: Factory): Promise<string[]> {
   return confirmed;
 }
 
+async function speechEndFlush(factory: Factory): Promise<{ ready: number[]; confirmed: string[] }> {
+  const realNow = Date.now;
+  let t = 500_000;
+  Date.now = () => t;
+  try {
+    const manager = factory();
+    const ready: number[] = [];
+    const confirmed: string[] = [];
+    manager.onSegmentReady = (_id, _name, audio) => ready.push(audio.length);
+    manager.onSegmentConfirmed = (_id, _name, text) => confirmed.push(text);
+    manager.addSpeaker(SID, 'Continuous');
+    manager.feedAudio(SID, speech(1.5), t);          // under the 2 s minimum: the interval never sends it
+    t += 2_500;
+    await callPrivate(manager, 'trySubmit');          // a pause: nothing yet
+    t += 1_000;
+    await callPrivate(manager, 'trySubmit');          // 3.5 s without audio: the tail, once, as final
+    t += 2_000;
+    await callPrivate(manager, 'trySubmit');          // still in flight: nothing more
+    manager.handleTranscriptionResult(SID, 'the last words spoken', 1.5, [seg('the last words spoken', 0, 1.5)]);
+    manager.removeAll();
+    return { ready, confirmed };
+  } finally {
+    Date.now = realNow;
+  }
+}
+
 const expectedDefaults = {
   minAudioDuration: 2,
   submitInterval: 2,
   confirmThreshold: 2,
   maxBufferDuration: 30,
   idleTimeoutSec: 15,
+  speechEndFlushSec: 3,
   sampleRate: 16_000,
   silenceRmsThreshold: 0.0025,
 };
@@ -194,11 +222,16 @@ for (const [name, scenario] of [
   ['timestamped batch-input gap guard', timestampedInputGap],
   ['close-while-inflight final resubmit', closeWhileInflight],
   ['30-second hard-cap fallback', hardCap],
+  ['speech-end flush of a short tail', speechEndFlush],
 ] as const) {
   const actual = await scenario(source as never);
   const copied = await scenario(shared as never);
   check(`${name} parity`, JSON.stringify(copied) === JSON.stringify(actual), { actual, copied });
 }
+
+const tail = await speechEndFlush(shared);
+check('a short tail is sent once after the speech-end silence and confirmed',
+  JSON.stringify(tail) === JSON.stringify({ ready: [1.5 * SR], confirmed: ['the last words spoken'] }), tail);
 
 const local = await localAgreement(shared);
 check('prompt feedback is the last confirmed prefix', local.promptAfterPrefix === 'one two', local);
