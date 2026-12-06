@@ -1,15 +1,19 @@
 # andai/services/core/andai_core/text
 
-Normaliser v0: the one module that transcript display, search indexing and MoM input use to put
-Hindi and Hinglish text into one script. `normalise.py` is pure and deterministic: a mapping table and
-a few rules, with no network, no model and no randomness. The same input gives the same output on
-every run and every machine.
+The normaliser: the one module that transcript display, search indexing, MoM input and the STT eval
+harness use to put Hindi and Hinglish text into one script. `normalise.py` is pure and deterministic:
+mapping tables and a few rules, with no network, no model and no randomness. The same input gives the
+same output on every run and every machine.
 
-- `canonical(text)` turns each run of Devanagari into Roman Hinglish (`कल` → `kal`, `क्या` → `kya`,
-  `है` → `hai`). Latin text, other scripts, spacing and punctuation are left exactly as they are.
-  Devanagari digits become `0-9`, and `।`, `॥` and `॰` become `.`. The function is idempotent.
+- `canonical(text)` turns each run of Devanagari or Urdu (Arabic script) into Roman Hinglish
+  (`कल` and `کل` → `kal`, `क्या` and `کیا` → `kya`, `है` and `ہے` → `hai`). Latin text, other
+  scripts, spacing and punctuation are left exactly as they are. Devanagari, Arabic-Indic and Urdu
+  digits become `0-9`; `।`, `॥`, `॰` and `۔` become `.`, and `،` `؟` `؛` become `,` `?` `;`.
+  The function is idempotent.
 - `script_of(text)` returns `latn` or `deva` for letters of one script, `mixed` for letters of more
   than one script, and `other` when there are no Latin or Devanagari letters (or no letters at all).
+  These are the only four tags: Urdu-only text is `other`, Urdu with Latin or Devanagari is `mixed`.
+  Callers tag the raw text, so the tag still shows the script the STT returned.
 - `fold(text)` is the search form. It runs `canonical`, lowercases, strips diacritics, merges
   spelling variants and puts single spaces between words. A query gets the same fold as a document,
   so `kya`, `kyaa` and `क्या` all meet.
@@ -50,6 +54,39 @@ every run and every machine.
 7. **Exceptions.** These are whole words whose rule output is not the usual Hinglish spelling. Keep
    the list short: `में` → `mein`.
 
+## Rules of `canonical` for Urdu
+
+An Urdu word is read into the same syllables as a Devanagari word, and rules 2–6 above then spell
+it, so `ہم`, `हम` and `ham` all come out `ham`.
+
+1. **Consonants.** Each letter becomes its Devanagari consonant: `ک` `k`, `گ` `g`, `ٹ` `t`, `ڈ` `d`,
+   `ش` `sh`, `چ` `ch`. Letters for Perso-Arabic sounds take the nukta spelling (`ز` `ذ` `ض` `ظ` `ژ`
+   → `z`, `ف` → `f`, `خ` → `kh`, `غ` → `g`, `ق` → `k`, `ڑ` → `d`); `ث` `ص` are `s`, `ط` is `t`,
+   `ح` and `ہ` are `h`.
+   - `ھ` after a consonant makes its aspirate (`بھ` → `bh`, `چھ` → `chh`, `ڑھ` → `dh`).
+   - Shadda doubles the consonant (`پکّا` → `pakka`).
+2. **Vowel letters after a consonant.** `ا` (and `ع`, `آ`) is a long `a`, `و` is `o`, `ی` is a long
+   `i`, `ے` is `e`, all spelt by rule 2 (`کھانا` → `khaana`, `کی` → `ki`, `کو` → `ko`, `کے` → `ke`).
+   A `ی` before another vowel letter is `i` plus a `y` glide (`لیے` → `liye`). A final `ہ` after a
+   consonant in a word of three or more letters is the vowel `a` (`زیادہ` → `ziyaada`); in a
+   two-letter word it stays `h` (`یہ` → `yah`, as `यह`).
+3. **Vowels with no consonant before them.** At the start of a word `ا` is `a`, `او` is `au` and
+   `ای` is `e` (`اپنا` → `apna`, `اور` → `aur`, `ایک` → `ek`); `آ` is `aa`. `ئ` stands for the vowel
+   of the letter after it (`کوئی` → `koi`, `گئے` → `gaye`), `ؤ` is `o` (`جاؤ` → `jaao`). A `و` or
+   `ی` at the start of a word, or between vowels, is `v` or `y`.
+4. **The unwritten vowel.** Urdu usually leaves short vowels unwritten. A consonant with no vowel
+   letter or mark after it takes the inherent `a`, and the Devanagari schwa rules drop it where
+   Hindi does (`کرنا` → `karna`, `سمجھنا` → `samajhna`). Zabar, zer and pesh, when written, give
+   `a`, `i` and `u` (`مِلیں` → `milin`); sukun gives no vowel.
+5. **Nasals.** `ں` is `n` (`ہاں` → `haan`, `نہیں` → `nahin`). `ن` before a consonant is a nasal on
+   the syllable before it, `m` before a labial (`اندر` → `andar`, `سنبھال` → `sambhaal`).
+6. **Frequent words.** A short table spells words whose short vowels the rules cannot guess by their
+   Devanagari form: `ہے` `ہیں` `میں` `کیا` `کیوں` `کہ` `نہ` `تم` `ہوں` `مجھے` `تمہیں` `کچھ` `بہت`
+   `لیکن` `پھر` (`میں` is read as `में`, `mein`).
+7. **Other signs.** Presentation forms read as their base letters; tatweel, joiners, hamza marks and
+   Quranic signs are dropped. A letter with no rule is kept as it is, never dropped, so the STT eval
+   harness can count it.
+
 ## Rules of `fold`
 
 `fold` applies the steps below to each word and repeats them until nothing changes:
@@ -62,11 +99,13 @@ every run and every machine.
 These steps merge some English words too (`plan` → `pla`). Queries and documents are folded the
 same way, so this costs only a little precision.
 
-## v0 limits
+## Limits
 
-- Not tuned or measured against the ASR eval set; Phase 2 does that.
-- No Urdu (Arabic-script) output. That text is passed through unchanged and tagged `other` or
-  `mixed`.
+- Not tuned or measured against a full ASR eval set.
+- Urdu short vowels are guessed: an unwritten one is always `a` before the schwa rules
+  (`ملیں` → `malin`, not `milen`), and `و`/`ی` are always `o`/long `i` after a consonant, never `u`
+  or `e`. `fold` merges the long and short spellings, not `a` with `i` or `u`. Urdu words the
+  frequent-word table does not hold may therefore miss their Devanagari form in search.
 - The schwa rules are the two above and nothing more. Words that need epenthesis or a different
   deletion come out literal (`ख़त्म` → `khatm`, not `khatam`). English loanwords written in
   Devanagari come out as they are spelt (`ऑफ़िस` → `ofis`).

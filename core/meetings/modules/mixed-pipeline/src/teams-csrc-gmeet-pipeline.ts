@@ -190,6 +190,9 @@ export class TeamsCsrcGmeetPipeline {
       // suppress a Whisper-available trailing draft for > 4 seconds. The shared module's default
       // remains faithful; this is a Teams-only visibility adaptation.
       publishTrailingDraftAfterPrefix: true,
+      // A quiet source's tail is flushed at the idle timeout, not after the shorter speech-end
+      // silence the Meet lane uses: no Teams test shows the Meet lane's late tail on routed sources.
+      speechEndFlushSec: options.buffer?.speechEndFlushSec ?? options.buffer?.idleTimeoutSec ?? 15,
       // CSRC routing already opens a new sourceKey when a virtual lane becomes discontinuous.
       // The copied GMeet batch-feeder gap guard would otherwise create a second Whisper trigger
       // directly from feedAudio(), bypassing the one shared two-second window timer.

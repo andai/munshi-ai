@@ -1,5 +1,5 @@
-"""Normaliser v0: Devanagari → Roman Hinglish (`canonical`), the script tag (`script_of`) and the
-search fold (`fold`). Pure functions over fixed word tables."""
+"""Normaliser: Devanagari and Urdu (Arabic script) → Roman Hinglish (`canonical`), the script tag
+(`script_of`) and the search fold (`fold`). Pure functions over fixed word tables."""
 
 from __future__ import annotations
 
@@ -151,7 +151,6 @@ def test_zero_width_joiners_inside_a_word_are_dropped() -> None:
         "Ünïcödé — “quotes” ‘and’ dashes…",
         "zaroor kyaa nahīn",
         "",
-        "١٢٣ مرحبا",
         "a‍b",
     ],
 )
@@ -243,3 +242,151 @@ def test_fold_is_idempotent() -> None:
     for text in [w[0] for w in WORDS] + ["Kyaa zaroor? Phir milte hain."]:
         once = fold(text)
         assert fold(once) == once, text
+
+
+# ─── canonical: Urdu (Arabic script) ──────────────────────────────────────────────────────────────
+
+URDU_WORDS: list[tuple[str, str, str]] = [
+    # (urdu, roman, what the case covers)
+    ("ہم", "ham", "unwritten vowel read as an inherent a; final a dropped"),
+    ("کل", "kal", "unwritten vowel, final a dropped"),
+    ("نہیں", "nahin", "medial ye before a final noon ghunna is a short i"),
+    ("ہے", "hai", "common-word table"),
+    ("ہیں", "hain", "common-word table"),
+    ("کیا", "kya", "common-word table"),
+    ("میں", "mein", "common-word table, read as the Devanagari में"),
+    ("کی", "ki", "final ye is a short i"),
+    ("کا", "ka", "final alif is a short a"),
+    ("کے", "ke", "bari ye is e"),
+    ("کو", "ko", "waw after a consonant is o"),
+    ("سے", "se", "bari ye after s"),
+    ("بھی", "bhi", "do-chashmi he makes an aspirate"),
+    ("تھا", "tha", "aspirate dental, final alif"),
+    ("کھانا", "khaana", "medial alif is aa"),
+    ("آج", "aaj", "alif madda is aa"),
+    ("آپ", "aap", "alif madda is aa"),
+    ("اور", "aur", "initial alif and waw are au"),
+    ("ایک", "ek", "initial alif and ye are e"),
+    ("اپنا", "apna", "initial alif; the Devanagari medial schwa rule drops the a of p"),
+    ("کرنا", "karna", "medial schwa rule"),
+    ("سمجھنا", "samajhna", "medial schwa rule, right to left"),
+    ("ٹھیک", "theek", "retroflex aspirate, medial ye is ee"),
+    ("بات", "baat", "medial alif"),
+    ("ہاں", "haan", "long a kept before noon ghunna"),
+    ("گئے", "gaye", "hamza on ye before bari ye: y glide after a"),
+    ("لیے", "liye", "ye before a vowel letter is i and a y glide"),
+    ("کوئی", "koi", "hamza on ye before ye is an independent i"),
+    ("جاؤ", "jaao", "waw with hamza is an independent o"),
+    ("پڑھنا", "padhna", "retroflex flap with do-chashmi he is dh"),
+    ("زیادہ", "ziyaada", "final he after a consonant is a"),
+    ("یہ", "yah", "a two-letter word keeps its final he as h, as यह"),
+    ("پکّا", "pakka", "shadda doubles the consonant"),
+    ("اندر", "andar", "noon before a consonant is a nasal"),
+    ("سنبھال", "sambhaal", "nasal before a labial is m"),
+    ("مِلیں", "milin", "zer gives i"),
+    ("ملیں", "malin", "an unwritten short vowel is read as a"),
+    ("گے", "ge", "bari ye"),
+    ("ﻛﻞ", "kal", "presentation forms read as the base letters"),
+    ("کـل", "kal", "tatweel is ignored"),
+]
+
+
+@pytest.mark.parametrize(("urdu", "roman", "case"), URDU_WORDS, ids=[w[1] for w in URDU_WORDS])
+def test_urdu_word_table(urdu: str, roman: str, case: str) -> None:
+    assert canonical(urdu) == roman, case
+
+
+@pytest.mark.parametrize(
+    ("text", "roman"),
+    [
+        ("۰۱۲۳۴۵۶۷۸۹", "0123456789"),
+        ("٠١٢٣٤٥٦٧٨٩", "0123456789"),
+        ("ٹھیک ہے۔", "theek hai."),
+        ("کیا؟", "kya?"),
+        ("ہاں، ٹھیک", "haan, theek"),
+        ("ہم کل ملیں گے", "ham kal malin ge"),
+        ("کل की meeting میں deadline", "kal ki meeting mein deadline"),
+        ("ہم Friday तक ship کریں گے", "ham Friday tak ship karin ge"),
+        ("میٹنگ 3:30 بجے؟", "meetang 3:30 baje?"),
+    ],
+)
+def test_urdu_lines_with_digits_punctuation_and_other_scripts(text: str, roman: str) -> None:
+    assert canonical(text) == roman
+
+
+def _arabic_code_points(text: str) -> list[str]:
+    blocks = (
+        (0x0600, 0x06FF),
+        (0x0750, 0x077F),
+        (0x08A0, 0x08FF),
+        (0xFB50, 0xFDFF),
+        (0xFE70, 0xFEFF),
+    )
+    return [c for c in text if any(lo <= ord(c) <= hi for lo, hi in blocks)]
+
+
+URDU_LINES = [w[0] for w in URDU_WORDS] + [
+    "ہم کل ملیں گے",
+    "کیا آپ نے رپورٹ بھیج دی؟",
+    "ٹھیک ہے، میں کل تک بھیج دوں گا۔",
+    "کل की meeting میں deadline ۳ بجے",
+    "مرحبا ١٢٣",
+]
+
+
+@pytest.mark.parametrize("text", URDU_LINES)
+def test_urdu_canonical_has_no_arabic_letter(text: str) -> None:
+    assert _arabic_code_points(canonical(text)) == []
+
+
+@pytest.mark.parametrize("text", URDU_LINES)
+def test_urdu_canonical_is_idempotent(text: str) -> None:
+    once = canonical(text)
+    assert canonical(once) == once
+
+
+def test_urdu_canonical_is_deterministic() -> None:
+    first = "\n".join(canonical(x) + "\t" + fold(x) for x in URDU_LINES)
+    second = "\n".join(canonical(x) + "\t" + fold(x) for x in URDU_LINES)
+    assert first.encode() == second.encode()
+
+
+def test_an_arabic_letter_without_a_rule_is_kept_visible() -> None:
+    # U+0750 has no rule: it is never dropped silently, so the eval harness can count it.
+    out = canonical("کݐل")
+    assert "ݐ" in out
+    assert _arabic_code_points(out) == ["ݐ"]
+
+
+@pytest.mark.parametrize(
+    "forms",
+    [
+        ("ہے", "है", "hai"),
+        ("کیا", "क्या", "kya"),
+        ("نہیں", "नहीं", "nahin"),
+        ("کل", "कल", "kal"),
+        ("ہم", "हम", "ham"),
+        ("ٹھیک", "ठीक", "theek"),
+        ("بات", "बात", "baat"),
+    ],
+)
+def test_fold_meets_urdu_devanagari_and_roman_forms(forms: tuple[str, str, str]) -> None:
+    folded = {fold(f) for f in forms}
+    assert len(folded) == 1, dict(zip(forms, [fold(f) for f in forms], strict=True))
+
+
+@pytest.mark.parametrize(
+    ("text", "tag"),
+    [
+        ("ہم کل ملیں گے", "other"),
+        ("۱۲۳", "other"),
+        ("ہم kal", "mixed"),
+        ("ہم कल", "mixed"),
+    ],
+)
+def test_script_of_keeps_its_four_tags_for_urdu(text: str, tag: str) -> None:
+    assert script_of(text) == tag
+
+
+def test_canonical_urdu_is_tagged_latin() -> None:
+    assert script_of(canonical("ہم کل ملیں گے")) == "latn"

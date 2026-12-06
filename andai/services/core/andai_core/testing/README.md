@@ -19,3 +19,9 @@ Test instruments shipped in the andai-core image that no default stack runs:
   addresses, UUIDs, URLs, IP addresses and meeting-link shapes in captured bodies (counts only;
   exit 1 on any hit). The `monitoring-test` compose profile runs it as `alert-sink`
   (`andai/docs/monitoring.md`).
+- `stt_eval.py` — the STT eval harness (`python -m andai_core.testing.stt_eval`,
+  `andai/docs/stt-eval.md`): sends consented clips from a manifest to each named OpenAI-compatible
+  transcription route and reports WER and CER after the shared normaliser, script shares before and
+  after `canonical`, and request latency, per model and language. It refuses a manifest with a clip
+  whose speakers lack consent entries; the report holds counts and rates only. Runs on the
+  operator's machine against AND AI-hosted routes only, not in a service.

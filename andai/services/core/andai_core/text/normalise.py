@@ -1,7 +1,8 @@
-"""Normaliser v0: Devanagari → Roman Hinglish, the script tag, and the search fold.
+"""Normaliser: Devanagari and Urdu (Arabic script) → Roman Hinglish, the script tag, and the search
+fold.
 
-Pure and deterministic: one mapping table plus the schwa rules, no network, no model, no randomness.
-The rules and the v0 limits are listed in this package's README.
+Pure and deterministic: mapping tables plus the schwa rules, no network, no model, no randomness.
+The rules and the limits are listed in this package's README.
 """
 
 from __future__ import annotations
@@ -227,10 +228,286 @@ def _word(word: str) -> str:
     )
 
 
+# ─── Urdu (Arabic script) ─────────────────────────────────────────────────────────────────────────
+#
+# An Urdu word is read into the same syllables as a Devanagari one: each consonant becomes its
+# Devanagari letter (nukta for the Perso-Arabic sounds), vowel letters become matras or
+# independent vowels, and an unwritten short vowel becomes the inherent `a`. The schwa, long-vowel,
+# nasal and glide rules above then spell it, so Urdu and Devanagari forms of a word come out alike.
+
+URDU_CONSONANTS: dict[str, tuple[str, bool]] = {
+    "ب": ("ब", False), "پ": ("प", False), "ت": ("त", False), "ٹ": ("ट", False),
+    "ث": ("स", False), "ج": ("ज", False), "چ": ("च", False), "ح": ("ह", False),
+    "خ": ("ख", True), "د": ("द", False), "ڈ": ("ड", False), "ذ": ("ज", True),
+    "ر": ("र", False), "ڑ": ("ड", True), "ز": ("ज", True), "ژ": ("ज", True),
+    "س": ("स", False), "ش": ("श", False), "ص": ("स", False), "ض": ("ज", True),
+    "ط": ("त", False), "ظ": ("ज", True), "غ": ("ग", True), "ف": ("फ", True),
+    "ق": ("क", True), "ک": ("क", False), "ك": ("क", False), "گ": ("ग", False),
+    "ل": ("ल", False), "م": ("म", False), "ن": ("न", False),
+    "ہ": ("ह", False), "ه": ("ह", False), "ۂ": ("ह", False), "ھ": ("ह", False),
+    "ة": ("त", False), "ۃ": ("त", False),
+    "و": ("व", False), "ی": ("य", False), "ي": ("य", False), "ى": ("य", False),
+}  # fmt: skip
+ALIFS = frozenset("اأإٱ")
+AIN = "ع"
+ALIF_MADDA = "آ"
+WAW = "و"
+YE = frozenset("یيى")
+BARI_YE = "ے"
+HAMZA_YE, HAMZA_WAW, HAMZA_BARI_YE = "ئ", "ؤ", "ۓ"
+HAMZA = "ء"
+DO_CHASHMI = "ھ"
+HE = frozenset("ہهۂ")
+NOON = "ن"
+NOON_GHUNNA = "ں"
+ZABAR, ZER, PESH = "\u064e", "\u0650", "\u064f"
+SUKUN, SHADDA, SUPERSCRIPT_ALIF = "\u0652", "\u0651", "\u0670"
+TANWEEN = frozenset("\u064b\u064c\u064d")
+URDU_MARKS = frozenset({ZABAR, ZER, PESH, SUKUN, SHADDA, SUPERSCRIPT_ALIF, *TANWEEN})
+# Tatweel, joiners, hamza and madda marks, Quranic and honorific signs carry no sound of their own.
+URDU_IGNORED = frozenset(
+    ["\u0640", "\u200c", "\u200d", "\u0653", "\u0654", "\u0655"]
+    + [chr(o) for o in range(0x0656, 0x0660)]
+    + [chr(o) for o in range(0x0610, 0x061B)]
+    + [chr(o) for o in range(0x06D6, 0x06EE)]
+)
+# Vowel letters a waw or ye glides into (hamza letters keep the vowels apart instead).
+GLIDE_TARGETS = frozenset({*ALIFS, AIN, ALIF_MADDA, WAW, BARI_YE, *YE})
+URDU_KNOWN = frozenset(
+    {*URDU_CONSONANTS, *GLIDE_TARGETS, HAMZA_YE, HAMZA_WAW, HAMZA_BARI_YE, HAMZA, NOON_GHUNNA}
+    | URDU_MARKS
+    | URDU_IGNORED
+)
+URDU_DIGITS = {chr(base + i): str(i) for base in (0x0660, 0x06F0) for i in range(10)}
+URDU_PUNCTUATION = {"۔": ".", "،": ",", "؟": "?", "؛": ";", "٪": "%", "٫": ".", "٬": ","}
+
+# Frequent words whose unwritten short vowels the rules cannot guess, spelt by their Devanagari form
+# so both scripts meet. Keep this list short.
+URDU_EXCEPTIONS: dict[str, str] = {
+    "ہے": "है", "ہیں": "हैं", "میں": "में", "کیا": "क्या", "کیوں": "क्यों", "کہ": "कि",
+    "نہ": "न", "تم": "तुम", "ہوں": "हूँ", "مجھے": "मुझे", "تمہیں": "तुम्हें", "کچھ": "कुछ",
+    "بہت": "बहुत", "لیکن": "लेकिन", "پھر": "फिर",
+}  # fmt: skip
+
+_ARABIC_LETTERS = (
+    "\u0621-\u063a\u0641-\u064a\u066e\u066f\u0671-\u06d3\u06d5\u06ee\u06ef\u06fa-\u06fc\u06ff"
+)
+_ARABIC_EXTRA = "\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufefc"
+_ARABIC_WORD = re.compile(
+    f"[{_ARABIC_LETTERS}{_ARABIC_EXTRA}]"
+    f"[{_ARABIC_LETTERS}{_ARABIC_EXTRA}\u0610-\u061a\u0640-\u065f\u0670\u06d6-\u06ed\u200c\u200d]*"
+)
+# Digits, punctuation, and marks left over with no letter to sit on (dropped).
+_ARABIC_OTHER = re.compile(
+    "[\u060c\u061b\u061f\u0660-\u066c\u06d4\u06f0-\u06f9\u064b-\u065f\u0670]"
+)
+
+
+# The vowel a hamza-ye stands for, by the letter after it (it absorbs that letter).
+HAMZA_YE_VOWELS: dict[str, str] = {
+    BARI_YE: "e",
+    WAW: "o",
+    ALIF_MADDA: "aa",
+    **dict.fromkeys(YE, "ii"),
+    **dict.fromkeys(ALIFS, "aa"),
+}
+
+
+class _UrduReader:
+    """Reads one run of known Urdu letters into syllables, left to right."""
+
+    def __init__(self, chars: list[str]) -> None:
+        self.chars = chars
+        self.n = len(chars)
+        self.letters = [k for k, c in enumerate(chars) if c not in URDU_MARKS]
+        self.out: list[_Akshara] = []
+
+    def at(self, j: int) -> str:
+        return self.chars[j] if j < self.n else ""
+
+    def marks(self, j: int) -> tuple[set[str], int]:
+        """The marks from position `j` on, and the index after them."""
+        found: set[str] = set()
+        while j < self.n and self.chars[j] in URDU_MARKS:
+            found.add(self.chars[j])
+            j += 1
+        return found, j
+
+    def glides(self, j: int) -> bool:
+        """The letter after `j` (marks skipped) is a vowel letter that a waw or ye glides into."""
+        _, k = self.marks(j + 1)
+        return self.at(k) in GLIDE_TARGETS
+
+    def independent(self, vowel: str) -> None:
+        self.out.append(_Akshara(vowel=vowel, independent=True))
+
+    def read(self) -> list[_Akshara]:
+        i = 0
+        while i < self.n:
+            i = self.step(i)
+        return self.out
+
+    def step(self, i: int) -> int:
+        c = self.chars[i]
+        if c in URDU_MARKS:
+            if c in TANWEEN and self.out:
+                self.out[-1].coda.append(ANUSVARA)
+            return i + 1
+        if c == HAMZA:
+            return i + 1
+        if c == NOON_GHUNNA:
+            if not self.out:
+                self.independent("a")
+            self.out[-1].coda.append(CHANDRABINDU)
+            return i + 1
+        if c == ALIF_MADDA:
+            self.independent("aa")
+            return i + 1
+        if c in ALIFS or c == AIN:
+            return self.alif(i)
+        if c == HAMZA_YE:
+            nxt = self.at(i + 1)
+            self.independent(HAMZA_YE_VOWELS.get(nxt, "i"))
+            return i + 2 if nxt in HAMZA_YE_VOWELS else i + 1
+        if c == HAMZA_WAW:
+            self.independent("o")
+            return i + 1
+        if c in (BARI_YE, HAMZA_BARI_YE):
+            self.independent("e")
+            return i + 1
+        if (c == WAW or c in YE) and i > 0 and not self.glides(i):
+            self.independent("o" if c == WAW else "ii")  # after a vowel and before no vowel
+            return i + 1
+        return self.consonant(i)
+
+    def alif(self, i: int) -> int:
+        """An alif or ain that no consonant took as its vowel."""
+        c = self.chars[i]
+        found, j = self.marks(i + 1)
+        if i > 0:  # after a vowel: an alif is a long a, an ain is silent
+            if c != AIN:
+                self.independent("aa")
+            return j
+        nxt = self.at(j)
+        if nxt == WAW and not self.glides(j):
+            self.independent("uu" if PESH in found else "au")
+            return j + 1
+        if nxt in YE and not self.glides(j):
+            self.independent("ii" if ZER in found else "ai" if ZABAR in found else "e")
+            return j + 1
+        if nxt == BARI_YE:
+            self.independent("e")
+            return j + 1
+        self.independent("i" if ZER in found else "u" if PESH in found else "a")
+        return j
+
+    def consonant(self, i: int) -> int:
+        """The consonant at `i` and the vowel after it; returns the next index."""
+        c = self.chars[i]
+        found, j = self.marks(i + 1)
+        if c == NOON and self.out and self.out[-1].vowel is not None and not (found - {SUKUN}):
+            nxt = self.at(j)
+            if nxt in URDU_CONSONANTS and nxt not in HE | YE | {WAW, DO_CHASHMI, NOON}:
+                self.out[-1].coda.append(ANUSVARA)  # a nasal before a consonant: अंदर, संभाल
+                return j
+        letter, nukta = URDU_CONSONANTS[c]
+        cluster: list[tuple[str, bool]] = [(letter, nukta)]
+        if self.at(j) == DO_CHASHMI:
+            if not nukta and letter in ASPIRATE:
+                cluster = [(ASPIRATE[letter], False)]
+            elif letter == "ड" and nukta:
+                cluster = [("ढ", True)]
+            else:
+                cluster.append(("ह", False))
+            more, j = self.marks(j + 1)
+            found |= more
+        if SHADDA in found:
+            cluster = [(letter, nukta), *cluster]
+        vowel, inherent, j = self.vowel_after(found, j)
+        self.out.append(_Akshara(consonants=cluster, vowel=vowel, inherent=inherent))
+        return j
+
+    def vowel_after(self, found: set[str], j: int) -> tuple[str | None, bool, int]:
+        """A consonant's vowel from its marks and the letter at `j`.
+
+        Returns (vowel, inherent, next index)."""
+        nxt = self.at(j)
+        if SUKUN in found:
+            return None, False, j
+        if SUPERSCRIPT_ALIF in found:
+            return "aa", False, j
+        if ZABAR in found:
+            if nxt in YE and not self.glides(j):
+                return "ai", False, j + 1
+            if nxt == WAW and not self.glides(j):
+                return "au", False, j + 1
+            if nxt in ALIFS or nxt == ALIF_MADDA:
+                return "aa", False, j + 1
+            return "a", False, j
+        if ZER in found:
+            if nxt in YE and not self.glides(j):
+                return "ii", False, j + 1
+            return "i", False, j
+        if PESH in found:
+            if nxt == WAW and not self.glides(j):
+                return "uu", False, j + 1
+            return "u", False, j
+        if nxt in ALIFS or nxt in (AIN, ALIF_MADDA):
+            return "aa", False, j + 1
+        if nxt == WAW and not self.glides(j):
+            return "o", False, j + 1
+        if nxt in YE:
+            if self.glides(j):
+                return "i", False, j  # the ye glides into the next vowel: लिए → liye
+            return "ii", False, j + 1
+        if nxt == BARI_YE:
+            return "e", False, j + 1
+        if nxt in HE and j == self.letters[-1] and len(self.letters) >= 3:
+            return "aa", False, j + 1  # a final he after a consonant is the vowel a: पैसा, ज़्यादा
+        return "a", True, j
+
+
+def _urdu_run(chars: list[str]) -> str:
+    syllables = _UrduReader(chars).read()
+    if not syllables:
+        return ""
+    _apply_schwa_rules(syllables)
+    return "".join(
+        _cluster_roman(s.consonants) + _vowel_roman(syllables, k) + _coda_roman(syllables, k)
+        for k, s in enumerate(syllables)
+    )
+
+
+def _urdu_word(word: str) -> str:
+    chars = [c for c in unicodedata.normalize("NFKC", word) if c not in URDU_IGNORED]
+    key = "".join(chars)
+    if key in URDU_EXCEPTIONS:
+        return _word(URDU_EXCEPTIONS[key])
+    # A letter with no rule is kept as it is (never dropped silently) and splits the word around it.
+    out: list[str] = []
+    run: list[str] = []
+    for c in chars:
+        if c in URDU_KNOWN:
+            run.append(c)
+            continue
+        out.append(_urdu_run(run))
+        out.append(c)
+        run = []
+    out.append(_urdu_run(run))
+    return "".join(out)
+
+
+def _urdu_other(c: str) -> str:
+    return URDU_DIGITS.get(c) or URDU_PUNCTUATION.get(c) or ""
+
+
 def canonical(text: str) -> str:
-    """Roman Hinglish for `text`: Devanagari runs transliterated, everything else left as it is."""
+    """Roman Hinglish for `text`: Devanagari and Urdu runs transliterated, everything else left as
+    it is."""
     text = _DEVA_WORD.sub(lambda m: _word(m.group(0)), text)
-    return _DEVA_OTHER.sub(lambda m: DIGITS.get(m.group(0)) or PUNCTUATION[m.group(0)], text)
+    text = _DEVA_OTHER.sub(lambda m: DIGITS.get(m.group(0)) or PUNCTUATION[m.group(0)], text)
+    text = _ARABIC_WORD.sub(lambda m: _urdu_word(m.group(0)), text)
+    return _ARABIC_OTHER.sub(lambda m: _urdu_other(m.group(0)), text)
 
 
 # ─── script_of ────────────────────────────────────────────────────────────────────────────────────

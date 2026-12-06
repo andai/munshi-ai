@@ -107,6 +107,13 @@ export interface GmeetCompatibleBufferConfig {
   maxBufferDuration?: number;
   /** Idle timeout — emit and reset after this many seconds of no audio. Default: 15 */
   idleTimeoutSec?: number;
+  /** Speech end — after this many seconds with no new audio, submit the unconfirmed tail once as
+   *  the final window, so a speaker's last words reach the transcript soon after they stop. Meet's
+   *  capture sends no frames for a silent speaker, and less than `minAudioDuration` of tail is
+   *  never submitted by the interval, so without this the tail waits for `idleTimeoutSec`. The
+   *  idle timeout still resets the buffer. Values at or above `idleTimeoutSec` leave only the idle
+   *  path. Default: 3 */
+  speechEndFlushSec?: number;
   /** Sample rate. Default: 16000 */
   sampleRate?: number;
   /** #617: don't submit a window whose RMS energy is below this to Whisper — near-silent audio
@@ -152,6 +159,7 @@ export class GmeetCompatibleBuffer {
   private confirmThreshold: number;
   private maxBufferDuration: number;
   private idleTimeoutSec: number;
+  private speechEndFlushSec: number;
   private sampleRate: number;
   private silenceRmsThreshold: number;
   private publishTrailingDraftAfterPrefix: boolean;
@@ -188,6 +196,7 @@ export class GmeetCompatibleBuffer {
     this.confirmThreshold = config?.confirmThreshold ?? 2;
     this.maxBufferDuration = config?.maxBufferDuration ?? 30;
     this.idleTimeoutSec = config?.idleTimeoutSec ?? 15;
+    this.speechEndFlushSec = config?.speechEndFlushSec ?? 3;
     this.sampleRate = config?.sampleRate ?? 16000;
     this.silenceRmsThreshold = config?.silenceRmsThreshold ?? 0.0025;
     this.publishTrailingDraftAfterPrefix = config?.publishTrailingDraftAfterPrefix ?? false;
@@ -666,14 +675,20 @@ export class GmeetCompatibleBuffer {
     const totalSec = buffer.totalSamples / this.sampleRate;
     const idleMs = this.now() - buffer.lastAudioTimestamp;
 
-    // Idle timeout
-    if (idleMs > this.idleTimeoutSec * 1000 && this.unconfirmedSamples(buffer) > 0) {
+    // Speech end / idle timeout: no new audio for this speaker. The unconfirmed tail is submitted
+    // once as the final window after `speechEndFlushSec`; the idle timeout resets what is left.
+    const idle = idleMs > this.idleTimeoutSec * 1000;
+    const speechEnded = idleMs > Math.min(this.speechEndFlushSec, this.idleTimeoutSec) * 1000;
+    if (speechEnded && this.unconfirmedSamples(buffer) > 0) {
       if (!buffer.idleSubmitted) {
         buffer.idleSubmitted = true;
-        this.log(`[SpeakerStreams] Idle submit for "${buffer.speakerName}" (${(idleMs/1000).toFixed(1)}s idle, final submission)`);
+        this.log(idle
+          ? `[SpeakerStreams] Idle submit for "${buffer.speakerName}" (${(idleMs/1000).toFixed(1)}s idle, final submission)`
+          : `[SpeakerStreams] Speech-end flush for "${buffer.speakerName}" (${(idleMs/1000).toFixed(1)}s without audio, final submission)`);
         await this.submitBuffer(buffer, 'interval');
         return;
       }
+      if (!idle) return;   // the final submission is out (or was near-silent); wait for the idle reset
       if (!buffer.inFlight) {
         if (buffer.lastTranscript) {
           this.emitSegment(buffer, buffer.lastTranscript);
