@@ -132,6 +132,28 @@ def test_each_link_shape_dispatches_one_bot_with_the_exact_body(
     assert all(PASSCODE not in record.getMessage() for record in caplog.records)
 
 
+def test_the_privacy_link_is_the_portal_page_unless_the_operator_names_one(
+    app_engine: Engine,
+) -> None:
+    operator_url = "https://notice.example.test/munshi-privacy"
+    for overrides, expected in (
+        ({}, "http://portal.test/privacy"),
+        ({"ANDAI_PRIVACY_NOTICE_URL": f"  {operator_url} "}, operator_url),
+    ):
+        harness = make_harness(app_engine, **overrides)
+        org = role_org(app_engine)
+        give_principal(harness, app_engine, org.owner.org_id)
+        member = sign_in(harness, org.by_role("member"))
+
+        response = member.post(JOIN, json={"join_url": meet_link()})
+
+        assert response.status_code == 201, response.text
+        [body] = harness.gateway.dispatches
+        assert body["disclosure"]["privacy_notice_url"] == expected
+        row = stored(app_engine, org.owner.org_id, response.json()["id"])
+        assert row.settings_snapshot["privacy_notice_url"] == expected
+
+
 def test_the_same_link_twice_is_one_bot(world: World) -> None:
     link = zoom_link()
     member = world.client("member")

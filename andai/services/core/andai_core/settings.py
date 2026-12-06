@@ -81,7 +81,8 @@ class Settings(BaseSettings):
     disclosure_text_raw: str = Field(
         default="", max_length=500, validation_alias="ANDAI_DISCLOSURE_TEXT"
     )
-    # Empty means the portal's own `/privacy` page.
+    # Empty means the portal's own public `/privacy` page (a draft notice; signed-out visitors can
+    # open it). An operator who hosts a reviewed notice elsewhere sets its URL here.
     privacy_notice_url_raw: str = Field(default="", validation_alias="ANDAI_PRIVACY_NOTICE_URL")
     # `off` keeps the meeting status reconciler from starting (tests, one-off CLI runs).
     reconciler: Literal["on", "off"] = Field(default="on", validation_alias="ANDAI_RECONCILER")

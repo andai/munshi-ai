@@ -208,6 +208,29 @@ def test_zoom_anti_bot_wall_is_blocked_by_policy_not_a_host_denial() -> None:
     assert map_platform(record).failure_reason == "blocked_by_policy"  # the detail alone decides
 
 
+def test_meet_bot_check_bounce_is_blocked_by_policy() -> None:
+    """04-08 F-3: Google's bot check sent the guest to a marketing page; the bot reports
+    `meet_bot_check_rejected` as a denial, never a host action or a UI change."""
+    message = "meet_bot_check_rejected: Google turned the guest away (bot check)"
+    as_evidence = meeting(
+        "failed", "awaiting_admission_rejected", failure_stage="joining",
+        data={"join_evidence": {
+            "reason": "awaiting_admission_rejected", "attribution": "host_action", "detail": message,
+        }},
+    )
+    hoisted = meeting("failed", "join_failure", failure_stage="joining", data={"reason": message})
+    detailed = meeting(
+        "failed", "join_failure", failure_stage="joining",
+        data={
+            "join_evidence": {"reason": "never_reached_lobby"},
+            "last_error": {"exit_code": 1, "reason": message, "error_details": None},
+        },
+    )
+    for record in (as_evidence, hoisted, detailed):
+        mapped = map_platform(record)
+        assert (mapped.status, mapped.failure_reason) == ("failed", "blocked_by_policy"), record
+
+
 def test_a_host_denial_without_policy_evidence_stays_admission_denied() -> None:
     record = meeting(
         "failed", "awaiting_admission_rejected",

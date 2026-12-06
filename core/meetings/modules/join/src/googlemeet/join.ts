@@ -14,6 +14,7 @@ import {
 import { HumanizedInteractor, MOCAP_LIBRARY } from "./humanized";
 import { AdmissionError } from "../shared/admission";
 import { resolveBotUiLocale } from "../browser-args";
+import { failOnMeetBotCheckBounce } from "./bot-check";
 
 /** Thrown when authenticated mode detects a signed-out browser profile. Extends AdmissionError so
  *  the JoinDriver's single `instanceof` catch maps the typed `auth_session_missing` outcome to a
@@ -212,16 +213,19 @@ export async function describeSelectorMiss(
  * Wait for the FIRST of an ordered selector list to become visible
  * (locale-agnostic selectors first, English text fallbacks last). Returns the
  * matched handle and the selector that won. On total failure: screenshot + LOUD
- * throw carrying the observed locale/URL.
+ * throw carrying the observed locale/URL. `guard`, when given, runs before every
+ * poll and may throw to end the wait (the Meet bot-check bounce).
  */
 export async function waitForAnySelector(
   page: Page,
   selectors: string[],
   timeoutMs: number,
-  label: string
+  label: string,
+  guard?: () => Promise<void>
 ): Promise<{ handle: ElementHandle<Element>; selector: string }> {
   const started = Date.now();
   do {
+    if (guard) await guard();
     const hit = await firstVisibleSelector(page, selectors);
     if (hit) {
       log(`Located ${label} via selector: ${hit.selector}`);
@@ -324,6 +328,10 @@ export async function joinGoogleMeeting(
   await page.screenshot({ path: '/app/storage/screenshots/bot-checkpoint-0-after-navigation.png', fullPage: true });
   log("📸 Screenshot taken: After navigation to meeting URL");
 
+  // Google's bot check turns a guest away by navigating off meet.google.com (bot-check.ts). It is
+  // checked at every step before the bot types anything, and inside the name-field wait.
+  await failOnMeetBotCheckBounce(page, botConfig, "after_navigation");
+
   // --- Call joining callback to notify meeting-api that bot is joining ---
   // Fix 2: Propagate JOINING callback failure — bot must NOT proceed if server rejected
   await callJoiningCallback(botConfig);
@@ -331,6 +339,7 @@ export async function joinGoogleMeeting(
 
   // Brief wait for page elements to settle (networkidle already ensures page loaded)
   await page.waitForTimeout(1000);
+  await failOnMeetBotCheckBounce(page, botConfig, "after_joining_callback");
 
   // Record the resolved UI locale on the SUCCESS path too (#856): the locale used
   // to be invisible until a failure. observedPageContext reads navigator.language
@@ -450,13 +459,17 @@ export async function joinGoogleMeeting(
   } else {
     // Anonymous flow: enter bot name and ask to join
     log("Attempting to find name input field...");
+    await failOnMeetBotCheckBounce(page, botConfig, "before_name");
 
     const { handle: nameHandle, selector: nameFieldSelector } = await waitForAnySelector(
       page,
       googleNameInputSelectors,
       120000,
-      "name input"
+      "name input",
+      () => failOnMeetBotCheckBounce(page, botConfig, "name_wait")
     );
+    // The page can navigate between the last guard and the match: never type into a bounce page.
+    await failOnMeetBotCheckBounce(page, botConfig, "name_found");
     log("Name input field found.");
 
     await page.screenshot({ path: '/app/storage/screenshots/bot-checkpoint-0-name-field-found.png', fullPage: true });

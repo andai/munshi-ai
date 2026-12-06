@@ -21,7 +21,7 @@ reason:
 | `awaiting_admission` | The bot is in the lobby or waiting room; someone in the meeting must admit it. The page shows how. |
 | `admission_denied` | Someone in the meeting refused it, or the platform auto-denied it. |
 | `admission_timeout` | Nobody admitted it within the lobby timeout (`ANDAI_LOBBY_TIMEOUT_S`, 10 minutes by default). |
-| `blocked_by_policy` | The platform refused guests or bots outright: a tenant policy, Teams' disabled "Join now", Zoom's bot wall, a captcha. |
+| `blocked_by_policy` | The platform refused guests or bots outright: a tenant policy, Teams' disabled "Join now", Zoom's bot wall, Google Meet's bot check, a captcha. |
 | `auth_required` | The meeting accepts only signed-in users. |
 
 The bot never retries on its own. A participant who removes it keeps it out of that meeting link
@@ -88,6 +88,19 @@ so on the meeting page. Google may also reject some display names.
 **What participants see.** A guest named **munshi.ai (recording)** asking to join. After
 admission, the bot posts a chat message with the notice and the privacy link. If chat is off for
 participants, the notice relies on the bot's name (`bot_name_only`).
+
+**Google's bot check.** Before the lobby, Google can decide the guest is automated. It shows
+"Getting ready…" and then sends the tab to a Google marketing or sign-up page (for example
+`workspace.google.com/products/meet/`) instead of the lobby. Nobody in the meeting sees a request.
+The bot recognises that page, never types into it, and reports `meet_bot_check_rejected`;
+munshi.ai shows `blocked_by_policy`, and on Meet the page says "Google turned the bot away. Try
+again in a few minutes, or admit it from a different meeting." No Workspace setting controls this.
+What happens next:
+
+- munshi.ai does **not** send the bot again by itself; the user may paste the link again later;
+- canaries count a bounce as a failed run, like any other join failure (`canaries.md`);
+- repeated bounces from one host are an operator signal (the host's address may be flagged by
+  Google): see `bot-hotfix.md`.
 
 ## Zoom
 

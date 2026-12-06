@@ -76,8 +76,14 @@ export const FAILURE: Record<JoinFailureReason, { title: string; text: string }>
   },
 };
 
-export function failureCopy(reason: string | null): { title: string; text: string } {
-  return FAILURE[reason as JoinFailureReason] ?? FAILURE.internal_error;
+/** Google Meet's bot check (the bot sent off to a Google page) arrives as `blocked_by_policy`; on
+ * Meet the words say so and what to do. munshi does not send the bot again by itself. */
+const MEET_POLICY_TEXT = "Google turned the bot away. Try again in a few minutes, or admit it from a different meeting.";
+
+export function failureCopy(reason: string | null, platform?: string | null): { title: string; text: string } {
+  const copy = FAILURE[reason as JoinFailureReason] ?? FAILURE.internal_error;
+  if (reason === "blocked_by_policy" && platform === "google_meet") return { ...copy, text: MEET_POLICY_TEXT };
+  return copy;
 }
 
 /** How a finished meeting ended, per the platform's completion reason andai-core reports. */
