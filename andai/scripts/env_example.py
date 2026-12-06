@@ -11,7 +11,9 @@ descriptions; this tool owns the `# used by:` lines.
 
 STACK.json is `docker compose … config --no-interpolate --format json` of the full stack with every
 profile enabled (`make -C andai env-check` / `env-example` produce it), so the `${VAR}` references
-are still visible per service.
+are still visible per service. It may also be a JSON array of such renders, read as one: a variable
+counts as read by a service when any render shows it there (andai/Makefile passes the default stack
+and the stack with the PILOT=1 overlay, whose environment entries replace some default ones).
 
 --check fails when:
   * a variable a service interpolates is not in the template (as `KEY=` or a commented `#KEY=`),
@@ -114,11 +116,14 @@ def main() -> int:
     mode.add_argument("--write", action="store_true")
     a = ap.parse_args()
 
-    stack = json.load(sys.stdin if a.compose_json == "-" else open(a.compose_json))
+    data = json.load(sys.stdin if a.compose_json == "-" else open(a.compose_json))
     path = Path(a.env_example)
     lines = path.read_text().splitlines()
     keys = {k for _, k in template_keys(lines)}
-    svc = service_refs(stack)
+    svc: dict[str, set[str]] = {}
+    for stack in data if isinstance(data, list) else [data]:
+        for var, readers in service_refs(stack).items():
+            svc.setdefault(var, set()).update(readers)
     tools = tooling_refs(keys)
 
     problems: list[str] = []

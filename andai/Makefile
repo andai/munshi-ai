@@ -18,12 +18,17 @@
 #   make -C andai env-check     # the root .env.example lists every variable a container reads
 #   make -C andai env-example   # regenerate the `# used by:` lines in the root .env.example
 #   make -C andai monitoring-check   # promtool, amtool and percli over the monitoring configs (pinned images)
+#   make -C andai up PROJECT=munshi-demo ENV_FILE=/opt/munshi/demo.env PILOT=1   # demo/pilot host (docs/demo-instance.md)
+#   make -C andai route-preflight PILOT=1 EXPECT=/abs/confirmed.txt   # every model route is the confirmed one
 #   make -C andai images-push   # push every catalogue image at VERSION to ghcr.io/andai
 #
 # `make -C andai` runs with cwd=andai/, so every path below is absolute, derived from ROOT.
 # Munshi's compose file keeps its own relative paths because --project-directory is deploy/compose.
 # Override the env file with ENV_FILE=/abs/path (default: <repo>/.env, git-ignored; template: <repo>/.env.example)
 # and the compose project with PROJECT=name (default: andai-meet).
+# PILOT=1 adds the demo/pilot overlay (TLS edge under profile `edge`, the CPU transcription unit,
+# 16 GB defaults; andai/deploy/compose/docker-compose.pilot.yml) to every stack command; without it
+# the stack renders exactly as before. env-check, env-example and images-check always read it too.
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 ENV_FILE ?= $(ROOT)/.env
@@ -43,7 +48,9 @@ CHECK_ENV_FILE ?= $(ROOT)/.env.example
 # Strip them so a developer shell (e.g. one running Claude Code) can never inject an Anthropic
 # endpoint or credential (D-22). The OLLM agent values come only from ANDAI_AGENT_* in ENV_FILE.
 STRIP_ENV := -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL -u ANTHROPIC_MODEL -u ANTHROPIC_DEFAULT_OPUS_MODEL -u ANTHROPIC_DEFAULT_SONNET_MODEL -u ANTHROPIC_DEFAULT_HAIKU_MODEL -u CLAUDE_CODE_OAUTH_TOKEN -u HOST_CLAUDE_CREDENTIALS
-DC = env $(STRIP_ENV) ANDAI_ROOT=$(ROOT) docker compose -p $(PROJECT) --project-directory $(ROOT)/deploy/compose -f $(ROOT)/deploy/compose/docker-compose.yml -f $(ROOT)/andai/deploy/compose/docker-compose.andai.yml --env-file $(ENV_FILE)
+PILOT ?=
+PILOT_FILE := $(ROOT)/andai/deploy/compose/docker-compose.pilot.yml
+DC = env $(STRIP_ENV) ANDAI_ROOT=$(ROOT) docker compose -p $(PROJECT) --project-directory $(ROOT)/deploy/compose -f $(ROOT)/deploy/compose/docker-compose.yml -f $(ROOT)/andai/deploy/compose/docker-compose.andai.yml $(if $(filter 1,$(PILOT)),-f $(PILOT_FILE)) --env-file $(ENV_FILE)
 # Image variables a shell could export over the env file; images-check must see the template's values.
 STRIP_IMAGE_ENV := -u IMAGE_TAG -u BROWSER_IMAGE -u AGENT_IMAGE -u AGENT_WORKER_IMAGE -u DASHBOARD_IMAGE -u COMPOSE_PROFILES
 WAIT_TIMEOUT ?= 600
@@ -54,7 +61,7 @@ DB_INIT_SQL := $(ROOT)/andai/services/core/migrations/db-init.sql
 # read into shell variables and passed to containers through the environment, never as arguments.
 env_value = grep -E '^$(1)=' "$(ENV_FILE)" | tail -n 1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$$//'
 
-.PHONY: help config config-json config-services up db-init db-migrate bootstrap principals-sync canary-setup kek-status kek-rewrap erase-user erase-status encryption-check live-dispatch load-test agent-worker images images-check images-push env-check env-example monitoring-check down ps logs health _env-ready _env-file _env-stack-json
+.PHONY: help config config-json config-services up db-init db-migrate bootstrap principals-sync canary-setup kek-status kek-rewrap erase-user erase-status encryption-check live-dispatch load-test route-preflight agent-worker images images-check images-push env-check env-example monitoring-check down ps logs health _env-ready _env-file _env-stack-json
 
 help:
 	@echo "make -C andai up       gen secrets, build missing catalogue images (PULL=1: pull them), start, wait healthy, db-init, db-migrate"
@@ -71,6 +78,8 @@ help:
 	@echo "make -C andai images-check | images-push                 stack uses only catalogue images | publish"
 	@echo "make -C andai env-check | env-example                    root .env.example is complete | regenerate its used-by lines"
 	@echo "make -C andai monitoring-check                           promtool check/test, amtool on two renders, Perses lint (pinned images)"
+	@echo "make -C andai route-preflight EXPECT=/abs/file [PILOT=1]  every STT/LLM/agent route matches the 'Confirmed …' lines (no values printed)"
+	@echo "PILOT=1 on any stack command adds the demo/pilot overlay (andai/docs/demo-instance.md)"
 	@echo "make -C andai health   HTTP health on 127.0.0.1 + container states"
 	@echo "make -C andai ps | logs [S=service] | down | config"
 	@echo "ENV_FILE=$(ENV_FILE)  PROJECT=$(PROJECT)"
@@ -235,6 +244,16 @@ load-test: _env-file
 	   --email "$(EMAIL)" --password-file "$(PASSWORD_FILE)" --org-cap "$$org_cap" \
 	   --n "$(N)" --cap "$(CAP)" --hold-s "$(HOLD_S)" --threshold "$(THRESHOLD)" --report "$(REPORT)"
 
+## route-preflight — before every demo or pilot meeting (andai/docs/demo-instance.md): render the
+## stack exactly as `up` does and check each STT, minutes-LLM, agent and completion route against the
+## `Confirmed route:` / `Confirmed LLM routes:` lines in EXPECT (andai/scripts/route_preflight.py,
+## stdlib only, so no uv sync and no network). Prints `key model host-class status` per route and
+## never a URL or token; exit 0 only when every route is ok. Pass the same PILOT as `up`.
+EXPECT ?=
+route-preflight: _env-file
+	@test -n "$(EXPECT)" || { echo "usage: make -C andai route-preflight EXPECT=/abs/confirmed.txt [PILOT=1] [PROJECT=…] [ENV_FILE=…]" >&2; exit 2; }
+	@$(DC) config --format json | python3 -I $(ROOT)/andai/scripts/route_preflight.py --expect "$(EXPECT)"
+
 ## images — build every catalogue entry in order (bases first), tagged
 ## ghcr.io/andai/munshi-<name>:$(VERSION) and :dev; prints size and build time per image.
 images:
@@ -244,17 +263,22 @@ images:
 agent-worker:
 	$(IMAGES) build --version $(VERSION) --platform $(PLATFORM) --only agent-worker,agent-worker-hardened
 
-## images-check — render the merged compose config from the tracked template (all profiles) and the
-## self-hosted STT compose files, and fail on any image that is neither a catalogue image at
-## $(VERSION) nor on images.json's third_party allowlist; also checks every catalogue Dockerfile's
+## images-check — render the merged compose config from the tracked template (all profiles, the pilot
+## overlay included) and the self-hosted STT compose files, and fail on any image that is neither a
+## catalogue image at $(VERSION) nor on images.json's third_party allowlist; also checks every catalogue Dockerfile's
 ## FROM lines. ALLOW_TEST_IMAGES=1 accepts the mock-bot:dev test alias (CI/test override only).
 ## _env-stack-json — the whole stack (every profile) rendered WITHOUT interpolation from the tracked
-## template, so each service's ${VAR} references stay visible. No secrets are read.
+## template, so each service's ${VAR} references stay visible: a JSON array of two renders, the
+## default stack and the stack with the PILOT=1 overlay. Both are needed because the overlay replaces
+## some default environment entries (a key read only without PILOT=1 still counts). No secrets are read.
+ENV_STACK = env $(STRIP_ENV) ANDAI_ROOT=$(ROOT) COMPOSE_PROFILES='*' docker compose -p env-check --project-directory $(ROOT)/deploy/compose -f $(ROOT)/deploy/compose/docker-compose.yml -f $(ROOT)/andai/deploy/compose/docker-compose.andai.yml
 _env-stack-json:
-	@env $(STRIP_ENV) ANDAI_ROOT=$(ROOT) COMPOSE_PROFILES='*' docker compose -p env-check --project-directory $(ROOT)/deploy/compose -f $(ROOT)/deploy/compose/docker-compose.yml -f $(ROOT)/andai/deploy/compose/docker-compose.andai.yml --env-file $(CHECK_ENV_FILE) config --no-interpolate --format json
+	@set -e; printf '['; \
+	 $(ENV_STACK) --env-file $(CHECK_ENV_FILE) config --no-interpolate --format json; printf ','; \
+	 $(ENV_STACK) -f $(PILOT_FILE) --env-file $(CHECK_ENV_FILE) config --no-interpolate --format json; printf ']'
 
-## env-check — the root .env.example lists every variable a container reads, nothing unused, and its
-## `# used by:` lines are current (gate:env-example; pre-push).
+## env-check — the root .env.example lists every variable a container reads (with and without the
+## pilot overlay), nothing unused, and its `# used by:` lines are current (gate:env-example; pre-push).
 env-check:
 	@$(MAKE) --no-print-directory -s _env-stack-json | python3 -I $(ROOT)/andai/scripts/env_example.py --compose-json - --env-example $(CHECK_ENV_FILE) --check
 
@@ -297,7 +321,7 @@ monitoring-check:
 
 images-check:
 	@set -e; t="$$(mktemp -d)"; trap 'rm -rf "$$t"' EXIT; \
-	 env $(STRIP_IMAGE_ENV) $(MAKE) --no-print-directory -s config-json ENV_FILE=$(CHECK_ENV_FILE) COMPOSE_PROFILES='*' > "$$t/stack.json"; \
+	 env $(STRIP_IMAGE_ENV) $(MAKE) --no-print-directory -s config-json ENV_FILE=$(CHECK_ENV_FILE) COMPOSE_PROFILES='*' PILOT=1 > "$$t/stack.json"; \
 	 for f in docker-compose.yml docker-compose.cpu.yml; do \
 	   env $(STRIP_IMAGE_ENV) IMAGE_TAG=$(VERSION) docker compose -f $(ROOT)/deploy/transcription/$$f config --format json > "$$t/transcription-$$f.json"; \
 	 done; \

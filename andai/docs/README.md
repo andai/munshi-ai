@@ -1,6 +1,8 @@
 # andai/docs
 
-Operator docs: `dev-vm.md` (single-VM bring-up), `kubernetes.md` (the Helm chart: Secrets,
+Operator docs: `dev-vm.md` (single-VM bring-up), `demo-instance.md` (a demo on one VM with
+`PILOT=1`: TLS edge or SSH tunnel, munshi's own CPU transcription unit, route preflight),
+`kubernetes.md` (the Helm chart: Secrets,
 install, node pools, bot cap, object storage, monitoring), `live-test.md` (live test meetings
 from a Mac with the real bot), `stt-self-hosted.md` (self-hosted speech-to-text for production),
 `stt-eval.md` (comparing STT models on consented audio with `andai_core.testing.stt_eval`),
