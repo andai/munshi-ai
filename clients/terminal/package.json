@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Munshi Terminal — an AI-first knowledge-worker terminal (Claude Code × Outlook) on the Munshi meeting-bot + agentic-runtime backend. Self-hostable (VPC / air-gapped) with BYO inference.",
   "scripts": {
-    "dev": "PORT=3000 node server.mjs",
-    "build": "next build",
-    "start": "PORT=3000 NODE_ENV=production node server.mjs",
+    "dev": "NEXT_TELEMETRY_DISABLED=1 PORT=3000 node server.mjs",
+    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "start": "NEXT_TELEMETRY_DISABLED=1 PORT=3000 NODE_ENV=production node server.mjs",
     "lint": "next lint",
     "test": "vitest run"
   },

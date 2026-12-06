@@ -53,6 +53,8 @@ RUN cd /build && node core/meetings/services/bot/warm-hf-cache.mjs || echo "[bot
 # Playwright base as the final stage so any native addon (ws' bufferutil) is ABI-compatible.
 # -----------------------------------------------------------------------------
 FROM mcr.microsoft.com/playwright:v1.56.0-noble AS terminal-builder
+# Next.js reports usage telemetry to its vendor unless this is set; munshi makes no outbound calls.
+ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app/terminal
 COPY clients/terminal/package.json clients/terminal/package-lock.json ./
 RUN npm ci --no-audit --no-fund

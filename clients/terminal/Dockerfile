@@ -18,6 +18,8 @@ ARG RUNTIME_DEPS=prod
 
 # node:22 — tinykeys@4 requires node >=22; 20 only warns but we pin 22 to match engines.
 FROM node:22-slim AS build
+# Next.js reports usage telemetry to its vendor unless this is set; munshi makes no outbound calls.
+ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -62,6 +64,7 @@ FROM node:22-slim AS runtime
 # carry the same value the bundle was built with — client gating and edge gating stay in lockstep.
 ARG NEXT_PUBLIC_TERMINAL_MODE=""
 ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOST=0.0.0.0 \
     NEXT_PUBLIC_TERMINAL_MODE=$NEXT_PUBLIC_TERMINAL_MODE
