@@ -348,3 +348,33 @@ test("a fixture is visible to the gate it runs, and never to the checkout other 
   assert.equal(planted.checkout, false, "a planted file stays out of the checkout");
   assert.equal(planted.gate.green, false, "and the gate still reads it");
 });
+
+// gate:next-telemetry — Next.js phones its vendor unless NEXT_TELEMETRY_DISABLED=1 is set.
+const PORTAL_DOCKERFILE = "andai/portal/Dockerfile";
+const DASHBOARD_PKG = "services/dashboard/package.json";
+
+test("next-telemetry vacuity: the committed tree is green", () => {
+  const r = runGate("next-telemetry");
+  assert.equal(r.green, true, `the clean tree already reds — the fixtures below prove nothing:\n${r.out}`);
+});
+
+test("next-telemetry RED: a Next.js Docker build stage without the opt-out names file and line", () => {
+  const r = withEdited(PORTAL_DOCKERFILE, "ENV NEXT_TELEMETRY_DISABLED=1\n", "",
+    () => runGate("next-telemetry"));
+  assert.equal(r.green, false, `a Next.js build with telemetry on passed the gate:\n${r.out}`);
+  assert.match(r.out, /andai\/portal\/Dockerfile:\d+: Next\.js build without NEXT_TELEMETRY_DISABLED=1/);
+});
+
+test("next-telemetry RED: a Next.js package script without the opt-out is named", () => {
+  const r = withEdited(DASHBOARD_PKG, '"NEXT_TELEMETRY_DISABLED=1 next build"', '"next build"',
+    () => runGate("next-telemetry"));
+  assert.equal(r.green, false, `a next build script with telemetry on passed the gate:\n${r.out}`);
+  assert.match(r.out, /services\/dashboard\/package\.json: script "build"/);
+});
+
+test("next-telemetry: a planted Next.js Dockerfile outside a package dir is still caught by `.next`", () => {
+  const body = "FROM node:22-slim AS web\nCOPY app/ ./\nRUN npm run build\nRUN cp -r .next /out\n";
+  const r = withPlanted("tmp-next-telemetry-probe/Dockerfile", body, () => runGate("next-telemetry"));
+  assert.equal(r.green, false, `a stage that builds into .next with telemetry on passed:\n${r.out}`);
+  assert.match(r.out, /tmp-next-telemetry-probe\/Dockerfile:3/);
+});

@@ -5,10 +5,10 @@
  * Usage: node scripts/gates.mjs [readme|isolation|isolation-py|exports|graph|graph-py|schema|
  *                                contract-version|config-contract|python|stack|node|health|access|
  *                                tracing|replay|telemetry|eval|licenses|compose|execution-env|env-example|
- *                                lite-makefile|image-licenses|helm|all]
+ *                                lite-makefile|image-licenses|helm|next-telemetry|all]
  */
 import { readdirSync, existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execSync, execFileSync } from "node:child_process";
 // execFileSync, not execSync, wherever a command carries a PATH we computed (ROOT is
 // process.cwd(), so every such path is an environment value): an argv array is handed to
@@ -108,6 +108,76 @@ function gateReadme() {
   });
   if (missing.length) return fail(missing.map((d) => `missing/empty README: ${rel(d)}/`));
   console.log(`  ✓ gate:readme — ${dirs.length} dirs each carry a README`);
+  return true;
+}
+
+// gate:next-telemetry — Next.js sends anonymous usage telemetry to its vendor unless
+// NEXT_TELEMETRY_DISABLED=1 is set, and munshi makes no outbound "phone home" calls (AGENTS.md,
+// data stays in-house). Every package that depends on `next` sets it on its dev, build and start
+// scripts, and every Dockerfile build stage that builds such a package sets it before its first
+// build step (ENV in that stage, or inline on the RUN line). A build stage counts as a Next.js
+// build when its Dockerfile sits in a Next.js package's directory, or the stage copies one of those
+// directories or mentions `next build` / `.next`.
+const NEXT_OFF = /\bNEXT_TELEMETRY_DISABLED=1\b/;
+const BUILD_RUN = /^RUN\b.*\b(next build|(npm|pnpm|yarn)\b.*\bbuild)\b/;
+function trackedFiles(pattern) {
+  return execSync(`git ls-files --cached --others --exclude-standard -- '${pattern}'`, { cwd: ROOT })
+    .toString().split("\n").filter((f) => f && !f.split("/").includes("node_modules"));
+}
+function nextPackageFiles() {
+  return trackedFiles("*package.json").filter((f) => {
+    try {
+      const p = JSON.parse(readFileSync(join(ROOT, f), "utf8"));
+      return Boolean({ ...p.dependencies, ...p.devDependencies }.next);
+    } catch { return false; }
+  });
+}
+export function nextTelemetryFindings(dockerfiles, packages, readText) {
+  const bad = [];
+  const pkgDirs = packages.map((f) => dirname(f));
+  for (const f of packages) {
+    const scripts = JSON.parse(readText(f)).scripts || {};
+    for (const s of ["dev", "build", "start"])
+      if (scripts[s] && !NEXT_OFF.test(scripts[s]))
+        bad.push(`${f}: script "${s}" runs without NEXT_TELEMETRY_DISABLED=1`);
+  }
+  for (const f of dockerfiles) {
+    const inPkgDir = pkgDirs.includes(dirname(f));
+    // Logical instructions: continuation lines (ending in `\`) joined, each with its first line number.
+    const instr = [];
+    readText(f).split("\n").forEach((raw, i) => {
+      const prev = instr[instr.length - 1];
+      if (prev && prev.open) { prev.text += " " + raw.trim(); prev.open = raw.trimEnd().endsWith("\\"); }
+      else instr.push({ line: i + 1, text: raw.trim(), open: raw.trimEnd().endsWith("\\") });
+    });
+    const stages = [];
+    for (const ins of instr) {
+      if (/^FROM\b/i.test(ins.text) || !stages.length) stages.push([]);
+      stages[stages.length - 1].push(ins);
+    }
+    for (const stage of stages) {
+      const text = stage.map((s) => s.text).join("\n");
+      const copiesPkg = pkgDirs.some((d) => d !== "." && stage.some((s) => /^COPY\b/i.test(s.text) && s.text.includes(d)));
+      if (!(inPkgDir || copiesPkg || /\bnext build\b|\.next\b/.test(text))) continue;
+      let off = false;
+      for (const s of stage) {
+        if (/^ENV\b/i.test(s.text) && NEXT_OFF.test(s.text)) off = true;
+        if (BUILD_RUN.test(s.text)) {
+          if (!off && !NEXT_OFF.test(s.text))
+            bad.push(`${f}:${s.line}: Next.js build without NEXT_TELEMETRY_DISABLED=1 set earlier in the stage`);
+          break;
+        }
+      }
+    }
+  }
+  return bad;
+}
+function gateNextTelemetry() {
+  const packages = nextPackageFiles();
+  const dockerfiles = trackedFiles("*Dockerfile*");
+  const bad = nextTelemetryFindings(dockerfiles, packages, (f) => readFileSync(join(ROOT, f), "utf8"));
+  if (bad.length) return fail(bad.map((m) => `gate:next-telemetry — ${m}`));
+  console.log(`  ✓ gate:next-telemetry — ${packages.length} Next.js package(s) and their Docker builds run with telemetry off`);
   return true;
 }
 
@@ -1464,7 +1534,7 @@ function gateLiteMakefile() {
   return true;
 }
 
-const GATES = { readme: gateReadme, "lite-makefile": gateLiteMakefile, "docs-version": gateDocsVersion, dataflow: gateDataflow, isolation: gateIsolation, "isolation-py": gateIsolationPy, exports: gateExports, graph: gateGraph, "graph-py": gateGraphPy, schema: gateSchema, "contract-version": gateContractVersion, "config-contract": gateConfigContract, "db-schema": gateDbSchema, "db-budget": gateDbBudget, python: gatePython, stack: gateStack, node: gateNode, health: gateHealth, access: gateAccess, tracing: gateTracing, replay: gateReplay, telemetry: gateTelemetry, eval: gateEval, licenses: gateLicenses, "image-licenses": gateImageLicenses, helm: gateHelm, "runtime-parity": gateRuntimeParity, compose: gateCompose, "execution-env": gateExecutionEnv, "env-example": gateEnvExample, "test-isolation": gateTestIsolation, "arch-report": gateArchReport, parity: gateParity, "compose-stress": gateComposeStress, "compose-chaos": gateComposeChaos, "eval-baseline": gateEvalBaseline, "contract-conformance": gateContractConformance };
+const GATES = { readme: gateReadme, "next-telemetry": gateNextTelemetry, "lite-makefile": gateLiteMakefile, "docs-version": gateDocsVersion, dataflow: gateDataflow, isolation: gateIsolation, "isolation-py": gateIsolationPy, exports: gateExports, graph: gateGraph, "graph-py": gateGraphPy, schema: gateSchema, "contract-version": gateContractVersion, "config-contract": gateConfigContract, "db-schema": gateDbSchema, "db-budget": gateDbBudget, python: gatePython, stack: gateStack, node: gateNode, health: gateHealth, access: gateAccess, tracing: gateTracing, replay: gateReplay, telemetry: gateTelemetry, eval: gateEval, licenses: gateLicenses, "image-licenses": gateImageLicenses, helm: gateHelm, "runtime-parity": gateRuntimeParity, compose: gateCompose, "execution-env": gateExecutionEnv, "env-example": gateEnvExample, "test-isolation": gateTestIsolation, "arch-report": gateArchReport, parity: gateParity, "compose-stress": gateComposeStress, "compose-chaos": gateComposeChaos, "eval-baseline": gateEvalBaseline, "contract-conformance": gateContractConformance };
 const which = process.argv[2] || "all";
 
 // `seal` (not a gate) — (re)freeze the current published contracts into contracts.seal.json.
