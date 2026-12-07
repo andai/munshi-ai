@@ -3,6 +3,7 @@ import { log, randomDelay, callJoiningCallback } from "../_host";
 import { BotConfig } from "../_host";
 import {
   googleNameInputSelectors,
+  googleContinueAsGuestSelectors,
   googleJoinButtonSelectors,
   googleMicrophoneButtonSelectors,
   googleCameraButtonSelectors,
@@ -207,6 +208,35 @@ export async function describeSelectorMiss(
     ? ""
     : `; visible text buttons: ${candidateLabels.length === 0 ? "(none)" : candidateLabels.map((t) => `"${t}"`).join(" | ")}`;
   return `Could not locate ${label} by any locale-agnostic or English selector after ${timeoutMs}ms (${context}${seen})`;
+}
+
+/**
+ * Find the guest lobby's name input, passing Meet's guest chooser on the way. A signed-out
+ * visitor may first see "Continue as guest" / "Or sign in to join" with no name input; the bot
+ * then clicks the guest choice (never sign-in) and waits for the name input. A lobby that shows
+ * the name input straight away resolves as before. Both waits share one `timeoutMs` budget.
+ */
+export async function resolveGuestNameField(
+  page: Page,
+  clickGuest: (handle: ElementHandle<Element>) => Promise<void>,
+  timeoutMs: number,
+  guard?: () => Promise<void>
+): Promise<{ handle: ElementHandle<Element>; selector: string }> {
+  const started = Date.now();
+  const first = await waitForAnySelector(
+    page,
+    [...googleNameInputSelectors, ...googleContinueAsGuestSelectors],
+    timeoutMs,
+    "name input or guest choice",
+    guard
+  );
+  if (!googleContinueAsGuestSelectors.includes(first.selector)) return first;
+
+  await page.screenshot({ path: '/app/storage/screenshots/bot-checkpoint-0-guest-chooser.png', fullPage: true });
+  log("Guest chooser shown: clicking 'Continue as guest'.");
+  await clickGuest(first.handle);
+  const remaining = Math.max(timeoutMs - (Date.now() - started), SELECTOR_POLL_MS);
+  return waitForAnySelector(page, googleNameInputSelectors, remaining, "name input", guard);
 }
 
 /**
@@ -461,11 +491,10 @@ export async function joinGoogleMeeting(
     log("Attempting to find name input field...");
     await failOnMeetBotCheckBounce(page, botConfig, "before_name");
 
-    const { handle: nameHandle, selector: nameFieldSelector } = await waitForAnySelector(
+    const { handle: nameHandle, selector: nameFieldSelector } = await resolveGuestNameField(
       page,
-      googleNameInputSelectors,
+      (handle) => clickHandle(handle, "continue_as_guest"),
       120000,
-      "name input",
       () => failOnMeetBotCheckBounce(page, botConfig, "name_wait")
     );
     // The page can navigate between the last guard and the match: never type into a bounce page.
