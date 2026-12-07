@@ -78,6 +78,23 @@ def test_write_adds_lines_to_a_bare_template(tmp_path):
     assert (tmp_path / ".env.example").read_text() == CURRENT
 
 
+def test_an_array_of_renders_is_read_as_one(tmp_path):
+    # A second render (an overlay) replaces api's ZZ_BETA entry with a literal and adds a service:
+    # ZZ_BETA still counts as read by api, and the overlay's own key by its service.
+    overlay = json.loads(json.dumps(STACK))
+    overlay["services"]["api"]["environment"]["ZZ_BETA"] = "literal"
+    overlay["services"]["extra"] = {"environment": {"ZZ_EXTRA": "${ZZ_EXTRA:-x}"}}
+    stack = tmp_path / "stack.json"
+    stack.write_text(json.dumps([STACK, overlay]))
+    env = tmp_path / ".env.example"
+    env.write_text(CURRENT + "# used by: extra\n#ZZ_EXTRA=x\n")
+    r = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--compose-json", str(stack), "--env-example", str(env), "--check"],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
+
+
 def test_tooling_reference_counts_as_a_reader():
     refs = env_example.tooling_refs({"ADMIN_TOKEN", "NOT_A_REAL_KEY_XYZ"})
     assert "ADMIN_TOKEN" in refs
