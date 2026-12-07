@@ -360,6 +360,15 @@ export const googleNameInputSelectors: string[] = [
   'input[placeholder*="Name"]'
 ];
 
+// Guest chooser: a signed-out visitor can be shown "Continue as guest" / "Or sign
+// in to join" BEFORE the name input exists. Only the guest choice is clicked; the
+// sign-in choice never is. Exact English text (the UI locale is pinned, #856).
+export const googleContinueAsGuestSelectors: string[] = [
+  '//button[.//span[normalize-space(text())="Continue as guest"]]',
+  'button:has-text("Continue as guest")',
+  '[role="button"]:has-text("Continue as guest")'
+];
+
 // Authenticated-lobby primary CTA — "Join now" / "Switch here" / "Ask to join".
 // Same ordering rule as googleJoinButtonSelectors above: ordered resolution makes
 // list position authoritative, so the EXACT text selectors come FIRST and the
