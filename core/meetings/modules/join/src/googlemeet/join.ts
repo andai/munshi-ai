@@ -29,18 +29,28 @@ export class AuthSessionError extends AdmissionError {
 
 /**
  * Signed-out guard probe (authenticated mode): a guest lobby renders a name
- * input; a signed-in lobby never does, in any locale. Structural
- * (jsname/attribute) selectors carry the detection so it cannot fail open on a
- * non-English lobby. A probe error on one selector never breaks the guard —
- * the remaining selectors still get their chance.
+ * input, and Meet's guest chooser renders "Continue as guest"; a signed-in
+ * lobby shows neither, in any locale. Structural (jsname/attribute) selectors
+ * carry the name-input detection so it cannot fail open on a non-English
+ * lobby. A probe error on one selector never breaks the guard — the remaining
+ * selectors still get their chance.
  */
 export async function isGoogleSignedOutLobby(page: Page): Promise<boolean> {
-  for (const sel of googleSignedOutLobbyProbeSelectors) {
+  for (const sel of [...googleSignedOutLobbyProbeSelectors, ...googleContinueAsGuestSelectors]) {
     try {
       if (await page.locator(sel).first().isVisible()) return true;
     } catch { /* try the next probe selector */ }
   }
   return false;
+}
+
+/** Refuse an authenticated join whose browser profile is signed out (typed, with a screenshot). */
+async function failSignedOut(page: Page): Promise<never> {
+  await page.screenshot({ path: '/app/storage/screenshots/bot-checkpoint-auth-signed-out.png', fullPage: true });
+  log("📸 Screenshot: authenticated mode but browser profile is signed out (guest lobby).");
+  throw new AuthSessionError(
+    "Browser profile signed out — cannot authenticate with Google. Re-authenticate the profile and retry."
+  );
 }
 
 // Google Meet now blocks browser-synthetic input (Playwright/CDP clicks have
@@ -454,6 +464,12 @@ export async function joinGoogleMeeting(
       log("Camera already off or not found.");
     }
 
+    // A signed-out profile can land on the guest chooser, which has no join CTA
+    // at all: refuse it here, by name, instead of timing out on the CTA wait.
+    if (await isGoogleSignedOutLobby(page)) {
+      await failSignedOut(page);
+    }
+
     // Authenticated lobby: one primary CTA — "Join now" (standard join),
     // "Switch here" (same account already in the call) or "Ask to join"
     // (host approval required) — or any localized equivalent. The CTA is
@@ -474,11 +490,7 @@ export async function joinGoogleMeeting(
     // guard holds on non-English lobbies too. A signed-in account that is
     // merely not pre-admitted shows no name input and proceeds to knock.
     if (await isGoogleSignedOutLobby(page)) {
-      await page.screenshot({ path: '/app/storage/screenshots/bot-checkpoint-auth-signed-out.png', fullPage: true });
-      log("📸 Screenshot: authenticated mode but browser profile is signed out (guest lobby).");
-      throw new AuthSessionError(
-        "Browser profile signed out — cannot authenticate with Google. Re-authenticate the profile and retry."
-      );
+      await failSignedOut(page);
     }
 
     await clickHandle(ctaHandle, "authenticated_join");

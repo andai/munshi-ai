@@ -563,6 +563,18 @@ export interface BrowserSession {
 }
 
 /**
+ * Chromium flags for the join browser. getAuthenticatedBrowserArgs() is the minimal clean set
+ * remote-browser uses for signed-in joins; getJoinBrowserArgs() adds the fake-device / autoplay
+ * flags the join lane needs, and the join args win on conflict (later wins in Chromium arg
+ * parsing). A bot that restored a signed-in profile drops --incognito: an incognito window
+ * reads none of the profile's cookies, so it would reach Meet signed out.
+ */
+export function joinLaunchArgs(restoredSignedInProfile: boolean): string[] {
+  const args = [...getAuthenticatedBrowserArgs(), ...getJoinBrowserArgs()];
+  return restoredSignedInProfile ? args.filter((a) => a !== '--incognito') : args;
+}
+
+/**
  * Launch the browser the bot joins through. Authenticated bots restore the persistent profile
  * from S3 first (so they join as a signed-in user); guest bots launch a fresh persistent context.
  * Always uses getJoinBrowserArgs() (the join lane's canonical flag set) merged with the
@@ -589,10 +601,7 @@ export async function launchBrowser(inv: Invocation): Promise<BrowserSession> {
     cleanStaleLocks(dataDir);
   }
 
-  // getAuthenticatedBrowserArgs() is the minimal clean set remote-browser uses for signed-in
-  // joins; getJoinBrowserArgs() adds the fake-device / autoplay flags the join lane needs. The
-  // join args win on conflict (later wins in Chromium arg parsing).
-  const args = [...getAuthenticatedBrowserArgs(), ...getJoinBrowserArgs()];
+  const args = joinLaunchArgs(!!(inv.authenticated && inv.userdataS3Path));
   const { context, page } = await launchPersistentBrowser({ dataDir, args });
 
   // Voice-agent gate the page reads to decide whether to keep the mic hot (production parity).

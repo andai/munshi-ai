@@ -21,7 +21,7 @@
  */
 
 import { joinGoogleMeeting, isGoogleSignedOutLobby, AuthSessionError } from './join';
-import { googleAuthJoinCtaSelectors, googleSignedOutLobbyProbeSelectors } from './selectors';
+import { googleAuthJoinCtaSelectors, googleContinueAsGuestSelectors, googleSignedOutLobbyProbeSelectors } from './selectors';
 
 // Structural (locale-agnostic) vs English-literal selector split, derived from
 // the exported arrays so the fixtures track the shipped selectors.
@@ -149,7 +149,20 @@ function check(name: string, ok: boolean, detail = '') {
     check('…and the CTA was clicked exactly once', page.clicks.length === 1, `clicks: ${page.clicks}`);
   }
 
+  console.log('\n=== signed-out profile on Meet\'s guest chooser (no name input, no join CTA) ===');
+  {
+    const page = mockPage([...googleContinueAsGuestSelectors]);
+    const err = await join(page).then(() => null, (e: unknown) => e);
+    check(
+      'guest chooser in authenticated mode → AuthSessionError("auth_session_missing")',
+      err instanceof AuthSessionError && err.outcome === 'auth_session_missing',
+      `got ${err ? (err as Error).name + ': ' + (err as Error).message : 'RESOLVED'}`,
+    );
+    check('…and nothing was clicked (never "Continue as guest")', page.clicks.length === 0, `clicks: ${page.clicks}`);
+  }
+
   console.log('\n=== isGoogleSignedOutLobby unit rows ===');
+  check('guest chooser alone → signed-out', await isGoogleSignedOutLobby(mockPage(googleContinueAsGuestSelectors.slice(1, 2))));
   check('structural name input alone → signed-out', await isGoogleSignedOutLobby(mockPage(PROBE_STRUCTURAL)));
   check('English name input alone → signed-out', await isGoogleSignedOutLobby(mockPage(PROBE_ENGLISH)));
   check('no name input → NOT signed-out', !(await isGoogleSignedOutLobby(mockPage(CTA_STRUCTURAL))));
