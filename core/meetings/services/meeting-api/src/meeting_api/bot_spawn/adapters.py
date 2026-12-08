@@ -374,6 +374,32 @@ class SqlAlchemyMeetingRepo:
             await db.commit()
             return True
 
+    async def record_join_attempt(self, *, session_uid, join_attempt) -> dict | None:
+        from sqlalchemy import select
+        from sqlalchemy.orm.attributes import flag_modified
+
+        from ..sessions.models import Meeting, MeetingSession
+
+        async with self._session_factory() as db:
+            sess = (
+                await db.execute(select(MeetingSession).where(MeetingSession.session_uid == session_uid))
+            ).scalars().first()
+            if sess is None:
+                return None
+            m = (
+                await db.execute(select(Meeting).where(Meeting.id == sess.meeting_id).with_for_update())
+            ).scalars().first()
+            if m is None:
+                return None
+            data = dict(m.data) if isinstance(m.data, dict) else {}
+            data["join_attempt"] = dict(join_attempt)
+            m.data = data
+            flag_modified(m, "data")
+            await db.commit()
+            # `updated_at` is expired by the commit (server-side onupdate): refresh before reading it.
+            await db.refresh(m)
+            return _row_to_dict(m)
+
     async def count_active_bots(self, *, user_id, exclude_meeting_id=None) -> int:
         from sqlalchemy import func, select
 

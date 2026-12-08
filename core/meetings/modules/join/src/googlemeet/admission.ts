@@ -12,6 +12,8 @@ import {
 // AdmissionError + AdmissionOutcome moved to ../shared/admission so every platform (jitsi/zoom/
 // teams) throws the SAME typed error the JoinDriver maps, without one platform depending on another.
 import { AdmissionError } from "../shared/admission";
+import { MEET_BOT_CHECK_REASON } from "./bot-check";
+import { meetRefusalSeen, settledMeetRefusal } from "./refusal";
 
 // A LIVE reCAPTCHA challenge is a VISIBLE, challenge-sized `iframe[src*="recaptcha"]` —
 // the "I'm not a robot" anchor or the opened bframe. Frame-URL presence is NOT a
@@ -339,6 +341,13 @@ async function throwIfGoogleAdmissionRejected(page: Page, context: string): Prom
     log(`🚨 Bot admission concluded terminal for the Google Meet meeting (${verdict.reason}, ${context})`);
     throw new AdmissionError("denial", REJECTION_MESSAGE[verdict.reason!]);
   }
+  // Google refusing the knock outright (refusal.ts): checked after the host-denial copy, which wins.
+  const refused = settledMeetRefusal(page);
+  if (refused) {
+    log(`🚫 ${refused} (${context})`);
+    await page.screenshot({ path: '/app/storage/screenshots/bot-checkpoint-refused.png', fullPage: true }).catch(() => { /* best-effort */ });
+    throw new AdmissionError("denial", `${MEET_BOT_CHECK_REASON}: ${refused}`);
+  }
 }
 
 // New function to wait for Google Meet meeting admission (canonical Teams-style)
@@ -396,7 +405,8 @@ export async function waitForGoogleMeetingAdmission(
     // Check for waiting room indicators using visibility checks
     let stillInWaitingRoom = false;
     
-    const waitingRoomVisible = await checkForWaitingRoomIndicators(page);
+    // A page Google already disconnected is not a lobby, whatever its leftover buttons say.
+    const waitingRoomVisible = !meetRefusalSeen(page) && await checkForWaitingRoomIndicators(page);
     
     if (waitingRoomVisible) {
       log(`Found Google Meet waiting room indicator - Bot is still in waiting room`);
@@ -494,7 +504,7 @@ export async function waitForGoogleMeetingAdmission(
         }
 
         // If lobby appears later, switch to waiting-room handling by breaking
-        const lobbyVisible = await checkForWaitingRoomIndicators(page);
+        const lobbyVisible = !meetRefusalSeen(page) && await checkForWaitingRoomIndicators(page);
         if (lobbyVisible) {
           log("ℹ️ Waiting room appeared during polling. Switching to waiting-room monitoring...");
 

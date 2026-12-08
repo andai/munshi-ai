@@ -81,6 +81,7 @@ from andai_core.db.models import (
 )
 from andai_core.db.session import transaction
 from andai_core.meetings import consent
+from andai_core.meetings.bot_name import platform_bot_name
 from andai_core.meetings.access import (
     Actor,
     accessible,
@@ -225,7 +226,8 @@ def view(tx: Tx, actor: Actor, meeting: Meeting) -> dict:
     (`permissions`: `can_share`, `can_delete`, `can_stop` — who may, whatever the status) and, for
     those who may share it, who it is shared with (`shared_with`; null for everyone else)."""
     snapshot = meeting.settings_snapshot or {}
-    bot_name = str(snapshot.get("bot_name") or "")
+    # The name the bot shows in this meeting (Teams adapts it; bot_name.py).
+    bot_name = platform_bot_name(meeting.platform, str(snapshot.get("bot_name") or ""))
     allowed = permissions(tx, actor, meeting)
     team_name = None
     if meeting.team_id is not None:

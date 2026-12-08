@@ -226,6 +226,32 @@ test("F-5: the badge shows when the status changed, not when the page was opened
   }
 });
 
+test("a refused join is retried: the page says which attempt and when, then clears in the lobby", async ({ page }, testInfo) => {
+  const member = await newMember("Ravi", testInfo);
+  await signIn(page, member);
+  // The mock bot's `retry` scenario: two retry notices 10 s apart on `joining`, then the lobby.
+  await sendBot(page, meetingLink("retry"));
+
+  const retry = page.getByTestId("join-retry");
+  await expect(badge(page)).toHaveAttribute("data-status", "dispatching");
+  await expect(retry).toHaveAttribute("data-attempt", "2", { timeout: 30_000 });
+  await expect(retry).toHaveAttribute("data-cause", "platform_refused");
+  await expect(retry).toContainText("Trying to join again (attempt 2 of 3)");
+  await expect(retry).toContainText(/Zoom turned the bot away\. The bot tries again at \d{1,2}:\d{2}/);
+  await expectNoOverflow(page);
+  await screenshots(page, "meeting-join-retry", testInfo);
+
+  await expect(retry).toHaveAttribute("data-attempt", "3", { timeout: 20_000 });
+  await expect(retry).toContainText("Trying to join again (attempt 3 of 3)");
+
+  // In the lobby the retry notice gives way to the admission instructions.
+  await expect(badge(page)).toHaveAttribute("data-status", "awaiting_admission", { timeout: 20_000 });
+  await expect(retry).toHaveCount(0);
+  await expect(page.getByTestId("admit-instructions")).toBeVisible();
+  await expect(badge(page)).toHaveAttribute("data-status", "recording", { timeout: 20_000 });
+  await expect(retry).toHaveCount(0);
+});
+
 test("F-3: Google's bot check on Meet is explained as a policy block with what to do", async ({ page }, testInfo) => {
   const member = await newMember("Lea", testInfo);
   const api = await apiAs(member);
@@ -242,7 +268,7 @@ test("F-3: Google's bot check on Meet is explained as a policy block with what t
   const panel = page.getByTestId("failure-panel");
   await expect(panel).toHaveAttribute("data-reason", "blocked_by_policy");
   await expect(panel).toContainText("Blocked by a meeting policy");
-  await expect(panel).toContainText("Google turned the bot away. Try again in a few minutes, or admit it from a different meeting.");
+  await expect(panel).toContainText("Google refused the bot's request to join each time it tried. Send it again in a few minutes, or start a new meeting and send it there.");
   await expectNoOverflow(page);
   await screenshots(page, "meeting-meet-bot-check", testInfo);
 

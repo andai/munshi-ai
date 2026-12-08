@@ -28,6 +28,18 @@
       "if": { "properties": { "channel": { "const": "chat" } } },
       "then": { "required": ["posted_at"] }
     },
+    "JoinAttempt": {
+      "description": "Before the bot tries the join again: the attempt about to start (2 or more), out of how many, why the last one failed (`platform_refused` when the platform turned the knock away, `join_screen_failed` when the join screen failed before any lobby), and when the attempt starts. Rides a repeat of the current status; persisted at meeting.data.join_attempt (the latest wins).",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["attempt", "max_attempts", "cause", "starts_at"],
+      "properties": {
+        "attempt": { "type": "integer", "minimum": 2 },
+        "max_attempts": { "type": "integer", "minimum": 2 },
+        "cause": { "enum": ["platform_refused", "join_screen_failed"] },
+        "starts_at": { "type": "string", "format": "date-time" }
+      }
+    },
     "LifecycleEvent": {
       "description": "One status report. connection_id + status always present; the rest are state-dependent (forensics on terminal states). LIBERAL ingestion (additionalProperties:true): the control plane validates the core shape but TOLERATES extra fields the real bot emits, matching main's pydantic ignore-extras — the carve's earlier additionalProperties:false rejected the bot's real callbacks.",
       "type": "object",
@@ -53,6 +65,7 @@
         "speaker_events": { "type": "array" },
         "timestamp": { "type": "string", "description": "ISO8601 emit time — the real bot sends it on every callback" },
         "error_details": { "type": "string", "description": "terminal: free-text error context from the bot" },
+        "join_attempt": { "$ref": "#/$defs/JoinAttempt", "description": "pre-admission: the join is about to be tried again; persisted at meeting.data.join_attempt (the latest wins)" },
         "disclosure": { "$ref": "#/$defs/DisclosureOutcome", "description": "post-admission: the outcome of the chat disclosure, reported once on an `active` event; persisted at meeting.data.disclosure (first report wins)" }
       }
     }

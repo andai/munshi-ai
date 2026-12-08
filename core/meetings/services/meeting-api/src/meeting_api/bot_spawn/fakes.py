@@ -344,6 +344,16 @@ class InMemoryMeetingRepo:
         row["data"]["disclosure"] = dict(disclosure)
         return True
 
+    async def record_join_attempt(self, *, session_uid, join_attempt) -> dict | None:
+        sess = next((s for s in self.sessions if s["session_uid"] == session_uid), None)
+        if sess is None:
+            return None
+        row = self._meetings.get(sess["meeting_id"])
+        if row is None:
+            return None
+        row["data"]["join_attempt"] = dict(join_attempt)
+        return dict(row)
+
     async def count_active_bots(self, *, user_id, exclude_meeting_id=None) -> int:
         return sum(
             1 for m in self._meetings.values()

@@ -69,6 +69,7 @@ const EXPECT: Record<ScenarioName, Expect> = {
   'left-alone':      { status: 'completed', reason: 'left_alone' },
   'evicted':         { status: 'completed', reason: 'evicted' },
   'hold':            { status: 'completed', reason: 'stopped', minSegs: 2 },
+  'retry':           { status: 'completed', reason: 'stopped', minSegs: 3 },
 };
 
 async function drive(sc: Scenario, exp: Expect) {
@@ -79,7 +80,7 @@ async function drive(sc: Scenario, exp: Expect) {
   let recorded = 0;
   let stopRef: (r: CompletionReason) => void = () => {};
   const acts: ActsSource = { subscribe() { return () => {}; } };
-  const join = fakeJoinDriver(sc, { joinDelayMs: sc.joinDelayMs ? 20 : undefined, evictAfterMs: sc.evictAfterMs != null ? 15 : undefined });
+  const join = fakeJoinDriver(sc, { joinDelayMs: sc.joinDelayMs ? 20 : undefined, evictAfterMs: sc.evictAfterMs != null ? 15 : undefined, retryGapMs: sc.retries ? 5 : undefined });
   const scenarioPipeline = fakePipeline(sc, INV, transcript, {
     endRun: (r) => stopRef(r),
     recordChunk: async () => { recorded++; },
@@ -211,6 +212,14 @@ async function main(): Promise<void> {
     }
     if (exp.recorded != null) check(`${tag} recording leg fired ×${exp.recorded}`, recorded === exp.recorded, `got ${recorded}`);
     if (exp.recorded == null && !exp.speakAfter) check(`${tag} no recording when not requested`, recorded === 0);
+    const notices = events.filter((e) => e.join_attempt);
+    if (sc.retries) {
+      check(`${tag} reports ${sc.retries} retry notices on joining, before the lobby`,
+        notices.length === sc.retries && notices.every((e, i) => e.status === 'joining' && e.join_attempt?.attempt === i + 2 && e.join_attempt?.max_attempts === sc.retries! + 1)
+          && events.indexOf(notices[notices.length - 1]) < seq(events).indexOf('awaiting_admission'), JSON.stringify(notices));
+    } else {
+      check(`${tag} no retry notice`, notices.length === 0, JSON.stringify(notices));
+    }
     const reported = events.filter((e) => e.disclosure);
     if (sc.disclosure) {
       check(`${tag} disclosure reported once as ${sc.disclosure} on an active event`,

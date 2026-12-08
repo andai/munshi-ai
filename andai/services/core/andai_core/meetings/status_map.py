@@ -22,11 +22,16 @@ Failure reasons, strongest evidence first: a platform-policy refusal named in th
 the bot's last error (Teams' disabled "Join now" `teams_join_disabled`, Zoom's anti-bot wall
 `zoom_requires_rtms`, a captcha, or attribution `exogenous_platform`) is `blocked_by_policy`; then
 the completion reason; then the join evidence's own reason.
+
+While the bot is still trying to get in, and on the failure it ends with, `data.join_attempt` (the
+bot's retry notice: attempt N of M, why, when it starts) is carried as `join_attempt`.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from andai_core.meetings.bot_name import platform_bot_name
 
 DISPATCHING = frozenset({"requested", "joining"})
 AWAITING = frozenset({"awaiting_admission", "needs_human_help", "needs_help"})
@@ -72,6 +77,28 @@ AUTH_MARKERS = ("teams_auth_redirect", "sign in to join", "requires sign-in", "a
 INTERNAL_MARKERS = ("control_plane_unreachable",)
 
 
+JOIN_ATTEMPT_CAUSES = frozenset({"platform_refused", "join_screen_failed"})
+
+
+@dataclass(frozen=True)
+class JoinAttempt:
+    """The bot's latest retry notice: the attempt that starts at `starts_at`, out of
+    `max_attempts`, and why the one before it failed."""
+
+    attempt: int
+    max_attempts: int
+    cause: str
+    starts_at: str
+
+    def as_dict(self) -> dict:
+        return {
+            "attempt": self.attempt,
+            "max_attempts": self.max_attempts,
+            "cause": self.cause,
+            "starts_at": self.starts_at,
+        }
+
+
 @dataclass(frozen=True)
 class Mapped:
     status: str
@@ -83,6 +110,8 @@ class Mapped:
     removed: bool = False
     # The raw platform value this table did not know, for the caller to log.
     unknown: str | None = None
+    # The bot is trying the join again (or, on a failure, how far its retries got).
+    join_attempt: JoinAttempt | None = None
 
     @property
     def terminal(self) -> bool:
@@ -97,6 +126,20 @@ def _evidence(meeting: dict) -> dict:
     data = meeting.get("data")
     evidence = data.get("join_evidence") if isinstance(data, dict) else None
     return evidence if isinstance(evidence, dict) else {}
+
+
+def _join_attempt(meeting: dict) -> JoinAttempt | None:
+    data = meeting.get("data")
+    raw = data.get("join_attempt") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    attempt, most = raw.get("attempt"), raw.get("max_attempts")
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (attempt, most)):
+        return None
+    cause, starts_at = raw.get("cause"), _text(raw.get("starts_at"))
+    if not 2 <= attempt <= most or cause not in JOIN_ATTEMPT_CAUSES or starts_at is None:
+        return None
+    return JoinAttempt(attempt, most, cause, starts_at)
 
 
 def _last_error(meeting: dict) -> str | None:
@@ -163,6 +206,15 @@ def failure_reason(
 
 def map_platform(meeting: dict) -> Mapped:
     """Map one platform meeting record (api.v1 `MeetingResponse`)."""
+    mapped = _map_status(meeting)
+    if mapped.status in ("dispatching", "awaiting_admission", "failed"):
+        attempt = _join_attempt(meeting)
+        if attempt is not None:
+            return replace(mapped, join_attempt=attempt)
+    return mapped
+
+
+def _map_status(meeting: dict) -> Mapped:
     status = _text(meeting.get("status"))
     reason = _field(meeting, "completion_reason")
     stage = _field(meeting, "failure_stage")
@@ -230,5 +282,6 @@ ADMIT_INSTRUCTIONS = {
 
 
 def admit_instructions(platform: str, bot_name: str) -> str | None:
+    """How to let the bot in, naming it as `platform` shows it."""
     template = ADMIT_INSTRUCTIONS.get(platform)
-    return None if template is None else template.format(bot=bot_name)
+    return None if template is None else template.format(bot=platform_bot_name(platform, bot_name))

@@ -372,6 +372,7 @@ def _mount_lifecycle(
     import jsonschema
 
     from .lifecycle.disclosure import disclosure_outcome
+    from .lifecycle.join_attempt import join_attempt_notice
     from .lifecycle.machine import IllegalTransition, TransitionSource
     from .lifecycle.provenance import build_service_provenance
     from .lifecycle.receiver import conforms
@@ -539,6 +540,27 @@ def _mount_lifecycle(
                 )
             except Exception as e:  # noqa: BLE001 — persistence is best-effort
                 log_event("disclosure_persist_failed", audience="system", level="warning",
+                          span="lifecycle.callback", fields={"error": str(e)})
+        # The bot's retry notice rides a repeat of the status it already holds, so like the
+        # disclosure it is stored outside the no_op gate (the latest notice wins). The row it returns
+        # drives one `meeting.status` publish below, so live viewers re-read the meeting and can say
+        # the bot is trying again. Best-effort: a store fault never fails the callback.
+        retry_row = None
+        join_attempt = join_attempt_notice(body)
+        if join_attempt is not None and connection_id:
+            try:
+                retry_row = await meeting_repo.record_join_attempt(
+                    session_uid=connection_id, join_attempt=join_attempt
+                )
+                log_event(
+                    "meeting_join_retry_reported", audience="system",
+                    span="lifecycle.callback",
+                    fields={"attempt": join_attempt["attempt"],
+                            "max_attempts": join_attempt["max_attempts"],
+                            "cause": join_attempt["cause"], "stored": retry_row is not None},
+                )
+            except Exception as e:  # noqa: BLE001 — persistence is best-effort
+                log_event("join_attempt_persist_failed", audience="system", level="warning",
                           span="lifecycle.callback", fields={"error": str(e)})
         # Build + record the status_change envelope only on a REAL advance — an idempotent replay
         # (change.no_op, e.g. the bot's 3x terminal retry) must NOT double-count it. The persist, the
@@ -842,8 +864,15 @@ def _mount_lifecycle(
         # `status` is the raw BotStatus value (e.g. 'needs_help'); clients translate to their own
         # vocabulary on THEIR side (the core emits the contract, never a client's naming). Skipped on
         # a no-op advance (idempotent replay) / unknown session. Best-effort: never fail the callback.
-        if redis is not None and not change.no_op and isinstance(meeting_row, dict) and rec.status is not None:
-            meeting_id = meeting_row.get("id")
+        # A retry notice on a repeated status publishes too: nothing advanced, but what a viewer
+        # should see did change.
+        publish_row, publish_status = None, None
+        if not change.no_op and isinstance(meeting_row, dict) and rec.status is not None:
+            publish_row, publish_status = meeting_row, rec.status.value
+        elif isinstance(retry_row, dict) and isinstance(retry_row.get("status"), str):
+            publish_row, publish_status = retry_row, retry_row["status"]
+        if redis is not None and publish_row is not None:
+            meeting_id = publish_row.get("id")
             if meeting_id is not None:
                 import json as _json
                 from datetime import datetime, timezone
@@ -852,11 +881,11 @@ def _mount_lifecycle(
                     "type": "meeting.status",
                     "meeting": {
                         "id": meeting_id,
-                        "platform": meeting_row.get("platform"),
-                        "native_id": meeting_row.get("native_meeting_id"),
+                        "platform": publish_row.get("platform"),
+                        "native_id": publish_row.get("native_meeting_id"),
                     },
-                    "payload": {"status": rec.status.value},
-                    "user_id": meeting_row.get("user_id"),
+                    "payload": {"status": publish_status},
+                    "user_id": publish_row.get("user_id"),
                     "ts": datetime.now(timezone.utc).isoformat(),
                 }
                 try:
@@ -868,13 +897,13 @@ def _mount_lifecycle(
                 # terminal's list surface gets every bot-FSM transition over WS (superset of bm:; it
                 # also carries the pre-FSM idle/scheduled states). KEEP bm: above for the open-meeting
                 # tab. Best-effort: never fail the lifecycle callback.
-                user_id = meeting_row.get("user_id")
+                user_id = publish_row.get("user_id")
                 if user_id is not None:
                     user_frame = {
                         "type": "meeting.status",
                         "meeting_id": meeting_id,
-                        "native": meeting_row.get("native_meeting_id"),
-                        "status": rec.status.value,
+                        "native": publish_row.get("native_meeting_id"),
+                        "status": publish_status,
                         "when": frame["ts"],
                     }
                     try:

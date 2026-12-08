@@ -11,11 +11,13 @@ import {
   AdmissionError,
   leaveGoogleMeet, leaveMicrosoftTeams, leaveZoomMeeting, leaveJitsiMeeting,
   startGoogleRemovalMonitor, startTeamsRemovalMonitor, startZoomRemovalMonitor, startJitsiRemovalMonitor,
+  resetEscalation,
   type JoinState, type Platform as JoinPlatform, type AdmissionOutcome,
 } from '@munshi/join';
 import type { BotStatus } from './contracts.js';
 import type { Invocation } from './config.js';
 import type { JoinDriver, JoinOutcome, JoinResult, JoinSignals } from './ports.js';
+import { joinWithRetries, type AttemptResult, type RetryOptions } from './join-retry.js';
 
 /**
  * Map @munshi/join's typed AdmissionError `outcome` → a JoinOutcome (G1).
@@ -94,6 +96,7 @@ export function createJoinTimer(now: () => number = Date.now) {
 
 export function createBrowserJoinDriver(
   page: Page, inv: Invocation, now: () => number = Date.now,
+  retry: Pick<RetryOptions, 'attempts' | 'pausesMs' | 'sleep'> = {},
 ): JoinDriver {
   const platform = joinPlatform(inv.platform);
   // The deadline the CONTROL PLANE issued for this run. A lobby wait is only an "expiry" relative
@@ -105,58 +108,79 @@ export function createBrowserJoinDriver(
   // return path, so the measurements have to be parked somewhere the orchestrator's catch can still
   // reach them. Closure state, not a field — the port stays a plain interface.
   let lastSignals: JoinSignals | undefined;
-  return {
-    async join(report): Promise<JoinResult> {
-      const timer = createJoinTimer(now);
-      const signals = (extra: JoinSignals = {}): JoinSignals => {
-        const s = timer.signals({ ...(lobbyBudgetMs ? { lobbyBudgetMs } : {}), ...extra });
-        lastSignals = s;
-        return s;
-      };
-      let r;
-      try {
-        r = await joinMeeting(page, {
-          meetingUrl: inv.meetingUrl ?? '',
-          platform,
-          botName: inv.botName,
-          passcode: inv.passcode,                      // zoom passcode screen / jitsi room password
-          authenticated: inv.authenticated,            // join as a signed-in user (persistent context)
-          waitingRoomTimeoutMs: inv.automaticLeave?.waitingRoomTimeout,
-          hooks: {
-            onState: (s: JoinState) => {
-              // Stamp the lobby arrival BEFORE reporting: `report` is fire-and-forget and may be
-              // serialized behind an in-flight HTTP callback, so timing it would measure our own
-              // callback latency rather than the platform's. Best-effort — a stopwatch fault must
-              // never interfere with the state report it accompanies.
-              try { if (s === 'awaiting_admission') timer.markLobby(); } catch { /* fail-open */ }
-              const bs = mapState(s);
-              if (bs) void report(bs);
-            },
+
+  /** One join attempt: navigate, knock, wait for the verdict. A non-AdmissionError throw comes
+   *  back as `error` with the signals parked, so the retry loop can decide on it too. */
+  async function attemptOnce(report: (s: BotStatus) => void | Promise<void>): Promise<AttemptResult> {
+    try {
+      return { result: await attemptJoin(report) };
+    } catch (e) {
+      return { error: e, signals: lastSignals };
+    }
+  }
+
+  async function attemptJoin(report: (s: BotStatus) => void | Promise<void>): Promise<JoinResult> {
+    const timer = createJoinTimer(now);
+    const signals = (extra: JoinSignals = {}): JoinSignals => {
+      const s = timer.signals({ ...(lobbyBudgetMs ? { lobbyBudgetMs } : {}), ...extra });
+      lastSignals = s;
+      return s;
+    };
+    let r;
+    try {
+      r = await joinMeeting(page, {
+        meetingUrl: inv.meetingUrl ?? '',
+        platform,
+        botName: inv.botName,
+        passcode: inv.passcode,                      // zoom passcode screen / jitsi room password
+        authenticated: inv.authenticated,            // join as a signed-in user (persistent context)
+        waitingRoomTimeoutMs: inv.automaticLeave?.waitingRoomTimeout,
+        hooks: {
+          onState: (s: JoinState) => {
+            // Stamp the lobby arrival BEFORE reporting: `report` is fire-and-forget and may be
+            // serialized behind an in-flight HTTP callback, so timing it would measure our own
+            // callback latency rather than the platform's. Best-effort — a stopwatch fault must
+            // never interfere with the state report it accompanies.
+            try { if (s === 'awaiting_admission') timer.markLobby(); } catch { /* fail-open */ }
+            const bs = mapState(s);
+            if (bs) void report(bs);
           },
-        });
-      } catch (e) {
-        // A TYPED admission verdict (denial/lobby_timeout/join_failure) → map its outcome so the
-        // control plane records the truth, not a generic retried `join_failure` (G1). CARRY the
-        // AdmissionError's own message as the reason text (#926) — that's the real Zoom cause
-        // ("auth_required: …", "host did not start …") the terminal lifecycle row would otherwise
-        // lose, leaving meeting-api to synthesize "reason: None". A genuinely unexpected throw
-        // (browser crash, navigation error) is NOT an AdmissionError → re-raise so the orchestrator
-        // classifies it as a transient join_failure (and stamps `reason: String(e)` itself) — it
-        // still gets the timings, because the orchestrator asks the driver for them on that path.
-        if (e instanceof AdmissionError) {
-          return {
-            outcome: admissionOutcomeToJoinOutcome(e.outcome),
-            reason: e.message,
-            signals: signals({ detail: e.message }),
-          };
-        }
-        signals({ detail: String(e) });   // park them for the orchestrator's catch, then re-raise
-        throw e;
+        },
+      });
+    } catch (e) {
+      // A TYPED admission verdict (denial/lobby_timeout/join_failure) → map its outcome so the
+      // control plane records the truth, not a generic retried `join_failure` (G1). CARRY the
+      // AdmissionError's own message as the reason text (#926) — that's the real Zoom cause
+      // ("auth_required: …", "host did not start …") the terminal lifecycle row would otherwise
+      // lose, leaving meeting-api to synthesize "reason: None". A genuinely unexpected throw
+      // (browser crash, navigation error) is NOT an AdmissionError → re-raise so the orchestrator
+      // classifies it as a transient join_failure (and stamps `reason: String(e)` itself) — it
+      // still gets the timings, because the orchestrator asks the driver for them on that path.
+      if (e instanceof AdmissionError) {
+        return {
+          outcome: admissionOutcomeToJoinOutcome(e.outcome),
+          reason: e.message,
+          signals: signals({ detail: e.message }),
+        };
       }
-      if (r.admitted) { await report('active'); return { outcome: 'admitted' }; }
-      const outcome: JoinOutcome = (r.state === 'blocked' || r.state === 'needs_human_help') ? 'blocked' : 'rejected';
-      const detail = `join ended in state '${r.state}' without admission`;
-      return { outcome, reason: detail, signals: signals({ detail }) };
+      signals({ detail: String(e) });   // park them for the orchestrator's catch, then re-raise
+      throw e;
+    }
+    if (r.admitted) { await report('active'); return { outcome: 'admitted' }; }
+    const outcome: JoinOutcome = (r.state === 'blocked' || r.state === 'needs_human_help') ? 'blocked' : 'rejected';
+    const detail = `join ended in state '${r.state}' without admission`;
+    return { outcome, reason: detail, signals: signals({ detail }) };
+  }
+
+  return {
+    async join(report, onRetry): Promise<JoinResult> {
+      return joinWithRetries(
+        async (n) => {
+          if (n > 1) { try { resetEscalation(); } catch { /* fail-open */ } }
+          return attemptOnce(report);
+        },
+        { ...retry, now, onRetry, canContinue: () => !page.isClosed() },
+      );
     },
     lastSignals: () => lastSignals,
     onRemoval(cb) {

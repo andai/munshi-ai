@@ -32,12 +32,15 @@ rejects illegal transitions.
   go back into a meeting it has already been in; ``calendar_sync`` asks it before recreating a row.
 * ``disclosure_outcome`` — the bot's post-admission disclosure report (``chat`` or
   ``bot_name_only``) normalised for ``meeting.data.disclosure``; the repo keeps the first one.
+* ``join_attempt_notice`` — the bot's notice that it is trying a failed join again, normalised for
+  ``meeting.data.join_attempt``; the repo keeps the latest one.
 * ``JoinFailureReason`` / ``JoinFailureAttribution`` (#1059/#1058) — the two evidence axes a
   ``failed`` pre-active meeting carries in ``data.join_evidence``: WHAT happened and WHO it belongs
   to. ``classify_join_failure`` / ``attribute_join_failure`` derive them; ``build_join_evidence``
   assembles the persisted block.
 """
 from .disclosure import DISCLOSURE_CHANNELS, disclosure_outcome
+from .join_attempt import JOIN_ATTEMPT_CAUSES, join_attempt_notice
 from .join_evidence import (
     JoinFailureAttribution,
     JoinFailureReason,
@@ -118,4 +121,6 @@ __all__ = [
     "may_dispatch_again",
     "DISCLOSURE_CHANNELS",
     "disclosure_outcome",
+    "JOIN_ATTEMPT_CAUSES",
+    "join_attempt_notice",
 ]

@@ -18,6 +18,7 @@ import type { Invocation } from './config.js';
 import {
   type BotStatus,
   type CompletionReason,
+  type JoinAttempt,
   type LifecycleEvent,
   type Act,
   canTransition,
@@ -279,6 +280,14 @@ export function createOrchestrator(inv: Invocation, deps: OrchestratorDeps) {
       });
       return reportChain;
     };
+    // A retry notice repeats the current status with `join_attempt` (join-retry.ts), in the same
+    // order as the status reports. meeting-api stores it outside the repeated-status no-op.
+    const reportRetry = (attempt: JoinAttempt): Promise<void> => {
+      reportChain = reportChain.then(() => emit(cur, { join_attempt: attempt })).catch((e) => {
+        console.error(`[bot] join retry notice rejected: ${String(e)}`);
+      });
+      return reportChain;
+    };
     // Subscribe to the command bus BEFORE the join race (#889). A user Stop is delivered as a `leave`
     // command on the bot's channel; when it arrives while the bot is still knocking in the lobby, the
     // orchestrator must ALREADY be listening (redis pub/sub has no backlog) — handle() then routes it
@@ -295,7 +304,7 @@ export function createOrchestrator(inv: Invocation, deps: OrchestratorDeps) {
       // rather than SIGKILLing a bot that is still asking to join (the waiting-room orphan). The race
       // yields a tagged result so the abort branch narrows cleanly (no symbol-vs-JoinOutcome union).
       const raced = await Promise.race<{ aborted: false; result: JoinResult } | { aborted: true }>([
-        deps.join.join(report).then((o) => ({ aborted: false as const, result: normalizeJoin(o) })),
+        deps.join.join(report, reportRetry).then((o) => ({ aborted: false as const, result: normalizeJoin(o) })),
         aborted.then(() => ({ aborted: true as const })),
       ]);
       if (raced.aborted) {

@@ -1,0 +1,6 @@
+{
+  "connection_id": "sess-uid",
+  "status": "joining",
+  "timestamp": "2026-12-08T12:00:04.000Z",
+  "join_attempt": { "attempt": 2, "max_attempts": 3, "cause": "platform_refused", "starts_at": "2026-12-08T12:00:34.000Z" }
+}

@@ -5,8 +5,10 @@ anyone else, before any stream starts). The browser never reaches the platform:
 after the access check andai-core opens one gateway WebSocket (`/ws`) for this viewer with the
 org's key, subscribes to the meeting (`{platform, native_id}`) and re-shapes what arrives:
 
-    event: status    {status, failure_reason, end_reason, admit_instructions, at}
-                     (`at`: when the status changed, andai's `status_changed_at`)
+    event: status    {status, failure_reason, end_reason, admit_instructions, join_attempt, at}
+                     (`at`: when the status changed, andai's `status_changed_at`;
+                     `join_attempt`: the bot's retry notice while it tries the join again, and on
+                     the failure it ends with; null otherwise)
     event: segment   a transcript segment in andai's shape (`transcript.py`)
     event: retract   {ids: [segment id, ...]}   (pending drafts the platform withdrew)
     event: error     {code: "live_unavailable" | "access_revoked", detail}
@@ -63,7 +65,7 @@ from andai_core.db.models import TERMINAL_STATUSES, Meeting
 from andai_core.db.session import transaction
 from andai_core.meetings.access import Actor, accessible
 from andai_core.meetings.service import MeetingError
-from andai_core.meetings.status_map import Mapped, admit_instructions, map_platform
+from andai_core.meetings.status_map import JoinAttempt, Mapped, admit_instructions, map_platform
 from andai_core.meetings.transcript import (
     Watched,
     normalise_segment,
@@ -139,10 +141,12 @@ class Relay:
         failure_reason: str | None,
         end_reason: str | None,
         at: datetime | None = None,
+        join_attempt: JoinAttempt | None = None,
     ) -> str | None:
-        """The `status` event when the status changed since the last one sent. `at` is when it
-        changed (andai's `status_changed_at`); without one, the moment this relay saw it."""
-        current = (status, failure_reason, end_reason)
+        """The `status` event when the status (or the bot's retry notice) changed since the last
+        one sent. `at` is when the status changed (andai's `status_changed_at`); without one, the
+        moment this relay saw it."""
+        current = (status, failure_reason, end_reason, join_attempt)
         if current == self.last:
             return None
         self.last = current
@@ -158,6 +162,7 @@ class Relay:
                     if status == "awaiting_admission"
                     else None
                 ),
+                "join_attempt": None if join_attempt is None else join_attempt.as_dict(),
                 "at": (at or self.services.clock()).isoformat(),
             },
         )
@@ -214,10 +219,13 @@ class Relay:
         else:
             mapped = map_platform(record)
             self.base = parse_time(record.get("start_time")) or self.base
-        current = (mapped.status, mapped.failure_reason, mapped.end_reason)
+        current = (mapped.status, mapped.failure_reason, mapped.end_reason, mapped.join_attempt)
         if current == self.last:
             return [], mapped.terminal
-        chunk = self._status(*current, await self._changed_at(mapped.status))
+        chunk = self._status(
+            mapped.status, mapped.failure_reason, mapped.end_reason,
+            await self._changed_at(mapped.status), mapped.join_attempt,
+        )
         return ([chunk] if chunk else []), mapped.terminal
 
     async def _handle(self, frame: dict) -> tuple[list[str], bool]:

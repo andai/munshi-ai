@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import MeetingNotFound from "@/app/(app)/meetings/[id]/not-found";
 import { FormAlert } from "@/components/forms/form-alert";
 import { AdmitInstructions } from "@/components/meetings/admit-instructions";
+import { JoinRetry } from "@/components/meetings/join-retry";
 import { Attendees } from "@/components/meetings/attendees";
 import { ConsentNote } from "@/components/meetings/consent-note";
 import { DeleteDialog } from "@/components/meetings/delete-dialog";
@@ -133,6 +134,7 @@ export function MeetingView({ id }: { id: string }) {
       failure_reason: update.failure_reason,
       end_reason: update.end_reason,
       admit_instructions: update.admit_instructions,
+      join_attempt: update.join_attempt ?? null,
     };
   }, []);
 
@@ -343,6 +345,7 @@ export function MeetingView({ id }: { id: string }) {
       <StatusBadge status={m.status} changedAt={changedAt ?? m.updated_at} />
       {stopError && <FormAlert>{stopError}</FormAlert>}
       {m.status === "failed" && <FailurePanel reason={m.failure_reason} platform={m.platform} />}
+      {m.status === "dispatching" && m.join_attempt && <JoinRetry attempt={m.join_attempt} platform={m.platform} />}
       {m.status === "awaiting_admission" && m.admit_instructions && <AdmitInstructions text={m.admit_instructions} />}
       {(m.status === "done" || m.status === "cancelled") && ending && (
         <p className="text-sm text-muted-foreground" data-testid="meeting-ended">

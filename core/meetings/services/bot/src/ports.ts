@@ -13,7 +13,7 @@
  *
  * The L2 harness substitutes in-memory FAKES for every one of these (no client libs needed).
  */
-import type { BotStatus, LifecycleEvent, Act, TranscriptSegment } from './contracts.js';
+import type { BotStatus, JoinAttempt, LifecycleEvent, Act, TranscriptSegment } from './contracts.js';
 
 /** The outcome of the join+admission attempt (an Anti-Corruption verdict, P5 — the
  *  platform's many failure modes translated into the bot's vocabulary). */
@@ -66,7 +66,12 @@ export interface JoinDriver {
   /** Join + await admission. `report` fires on each intermediate lifecycle state
    *  (awaiting_admission / needs_help / active). Resolves with the verdict — a bare `JoinOutcome`
    *  or a `JoinResult` that also carries the failure's human reason text (#926). */
-  join(report: (s: BotStatus) => void | Promise<void>): Promise<JoinOutcome | JoinResult>;
+  join(
+    report: (s: BotStatus) => void | Promise<void>,
+    /** Fires before the driver tries the join again (join-retry.ts). Optional both ways: a driver
+     *  that never retries never calls it. */
+    onRetry?: (attempt: JoinAttempt) => void | Promise<void>,
+  ): Promise<JoinOutcome | JoinResult>;
   /** Watch for being removed from the meeting while active; returns a stop fn. */
   onRemoval(cb: () => void): () => void;
   /** Leave the meeting (best-effort; never throws fatally). */
