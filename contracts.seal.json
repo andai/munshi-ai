@@ -18,7 +18,7 @@
   "core/meetings/contracts/captured-signal.v1": "d0ca2c2b1f2c1277ec51feda774d64ec2111228d9f6b848e2b2c0af448d3428d",
   "core/meetings/contracts/flagged-issue.v1": "67d53dff477bf11522d1aff80081fce7fbbe6fae778301543092432e8a462589",
   "core/meetings/contracts/invocation.v1": "b602db6670ccac3d7415bc36bdbac32ee67f431b942c75fc8c845d80942758d7",
-  "core/meetings/contracts/lifecycle.v1": "f0dfd434c39a1804be1c797124faf78d009535840caab11fb7d3e867e6f30271",
+  "core/meetings/contracts/lifecycle.v1": "0dd56c7e20964e98f0568b5dfdb853c4346369697def7accbc3cc7bc118426e7",
   "core/meetings/contracts/service-authority.v1": "1f864b1a3b889e03e983504baa08983c7bcf97a426cbe47b20ee330c6e6f533b",
   "core/meetings/contracts/transcript.v1": "d743899d754a351d753f2c0bfe20da43391c57ba8860cbccf2a624c978371269",
   "core/meetings/contracts/webhook.v1": "7437f804b4722b67702c835f601a22f9558dbefa07a02250032591e3ea68831c",

@@ -104,6 +104,8 @@ export type Meeting = {
   failure_reason: JoinFailureReason | null;
   end_reason: string | null;
   admit_instructions: string | null;
+  /** The bot's latest retry notice, from the live stream (the stored meeting has none). */
+  join_attempt?: JoinAttempt | null;
   language: Language | null;
   bot_name: string;
   consent: Consent | null;
@@ -145,12 +147,23 @@ export type Segment = {
   script?: Script;
 };
 
-/** One status as the live stream sends it; `at` is when the status changed. */
+/** The bot is trying the join again: `attempt` of `max_attempts` starts at `starts_at`, after the
+ * platform refused the bot (`platform_refused`) or its join screen failed (`join_screen_failed`). */
+export type JoinAttempt = {
+  attempt: number;
+  max_attempts: number;
+  cause: "platform_refused" | "join_screen_failed";
+  starts_at: string;
+};
+
+/** One status as the live stream sends it; `at` is when the status changed. `join_attempt` is the
+ * bot's latest retry notice (the live stream only; a poll has none). */
 export type StatusUpdate = {
   status: MeetingStatus;
   failure_reason: JoinFailureReason | null;
   end_reason: string | null;
   admit_instructions: string | null;
+  join_attempt?: JoinAttempt | null;
   at: string;
 };
 
@@ -550,7 +563,7 @@ export function subscribeLive(id: string, handlers: LiveHandlers): () => void {
   };
 
   const status = (update: StatusUpdate) => {
-    const key = `${update.status}|${update.failure_reason ?? ""}|${update.end_reason ?? ""}`;
+    const key = `${update.status}|${update.failure_reason ?? ""}|${update.end_reason ?? ""}|${update.join_attempt?.attempt ?? ""}`;
     if (key !== lastStatus) {
       lastStatus = key;
       handlers.onStatus(update);

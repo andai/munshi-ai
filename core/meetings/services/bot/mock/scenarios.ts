@@ -13,7 +13,7 @@
  * behaviour: normal · join-timeout · reject · crash · immediate-stop · continue · speak-ack ·
  * emit-n-segments · slow-join · recording · silence-left-alone · left-alone · evicted · paced ·
  * hindi-lines (fixed Devanagari and Roman Hinglish lines) · hold (stays in `active`, one line every
- * 30 s, until stopped or `hold_s` seconds pass — load tests). Selected by env
+ * 30 s, until stopped or `hold_s` seconds pass — load tests) · retry (two retry notices, then admitted). Selected by env
  * `MOCK_SCENARIO`, a bot name `mock:<scenario>`, or a `mock=<scenario>` query parameter on the meeting
  * URL (`scenarioFromMeetingUrl`), so a caller that sets neither env nor bot name can still pick one.
  */
@@ -24,7 +24,7 @@ import type { Invocation } from '../src/config.js';
 export type ScenarioName =
   | 'normal' | 'join-timeout' | 'reject' | 'crash' | 'immediate-stop'
   | 'continue' | 'speak-ack' | 'emit-n-segments' | 'slow-join' | 'recording'
-  | 'silence-left-alone' | 'left-alone' | 'evicted' | 'paced' | 'hindi-lines' | 'hold';
+  | 'silence-left-alone' | 'left-alone' | 'evicted' | 'paced' | 'hindi-lines' | 'hold' | 'retry';
 
 export interface Scenario {
   name: ScenarioName;
@@ -32,6 +32,10 @@ export interface Scenario {
   join: JoinOutcome;
   /** how long the driver stalls in awaiting_admission before resolving (slow-join). */
   joinDelayMs?: number;
+  /** retry notices the driver reports before it reaches the lobby, each followed by `retryGapMs`
+   *  (the real driver's join retries, `join-retry.ts`). */
+  retries?: number;
+  retryGapMs?: number;
   /** transcript.v1 segments published during the active phase. `Infinity` keeps publishing until
    *  the run ends, and then `endAfterMs` counts from the start of the active phase instead. */
   segments?: number;
@@ -94,6 +98,8 @@ export const SCENARIOS: Record<ScenarioName, Scenario> = {
   // Load tests: stays in `active` (andai: `recording`) with one line every 30 s until the backend
   // stops it or `hold_s` seconds pass (holdSecondsFromMeetingUrl; main.ts sets endAfterMs from it).
   'hold':            { name: 'hold',            join: 'admitted', segments: Infinity, segmentGapMs: 30000, endAfterMs: HOLD_DEFAULT_S * 1000 },
+  // The platform refuses the first two tries: two retry notices 10 s apart, then the paced meeting.
+  'retry':           { name: 'retry',           join: 'admitted', retries: 2, retryGapMs: 10000, joinDelayMs: 3000, segments: 3, segmentGapMs: 1500, endAfterMs: 2000 },
 };
 
 export function getScenario(name: string | undefined): Scenario {
@@ -143,14 +149,22 @@ export function mockSegment(inv: Invocation, i: number, text?: string): Transcri
   };
 }
 
-export interface JoinOpts { onRemovalRef?: (fire: () => void) => void; joinDelayMs?: number; evictAfterMs?: number; }
+export interface JoinOpts { onRemovalRef?: (fire: () => void) => void; joinDelayMs?: number; evictAfterMs?: number; retryGapMs?: number; }
 
-/** FakeJoinDriver — reports awaiting_admission, optionally stalls, then returns the scenario verdict
- *  (admitted → also reports active). The real orchestrator turns this into the lifecycle.v1 sequence. */
+/** FakeJoinDriver — reports the scenario's retry notices (each followed by its pause), then
+ *  awaiting_admission, optionally stalls, then returns the scenario verdict (admitted → also reports
+ *  active). The real orchestrator turns this into the lifecycle.v1 sequence. */
 export function fakeJoinDriver(sc: Scenario, opts: JoinOpts = {}): JoinDriver {
   const stall = opts.joinDelayMs ?? sc.joinDelayMs ?? 0;
+  const retries = sc.retries ?? 0;
+  const gap = opts.retryGapMs ?? sc.retryGapMs ?? 0;
   return {
-    async join(report) {
+    async join(report, onRetry) {
+      for (let n = 2; n <= retries + 1; n++) {
+        const startsAt = new Date(Date.now() + gap).toISOString();
+        await onRetry?.({ attempt: n, max_attempts: retries + 1, cause: 'platform_refused', starts_at: startsAt });
+        if (gap) await delay(gap);
+      }
       await report('awaiting_admission');
       if (stall) await delay(stall);
       if (sc.join === 'admitted') { await report('active'); return 'admitted'; }

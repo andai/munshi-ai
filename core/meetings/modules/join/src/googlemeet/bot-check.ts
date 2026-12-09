@@ -17,8 +17,9 @@ import { AdmissionError } from "../shared/admission";
  * `accounts.google.com` when the URL carries no Meet code (a sign-in for the meeting itself keeps
  * the code in its `continue` parameter and is an auth case, not a bounce).
  *
- * There is no way past the check from inside the bot and none is attempted: the meeting fails as
- * blocked by policy, munshi does not re-dispatch, and the user may paste the link again later.
+ * There is no way past the check from inside the bot and none is attempted: the attempt fails as
+ * blocked by policy. The bot tries the join again a few times (services/bot join-driver.ts) before
+ * the meeting fails, and the user may paste the link again later.
  */
 
 export const MEET_BOT_CHECK_REASON = "meet_bot_check_rejected";

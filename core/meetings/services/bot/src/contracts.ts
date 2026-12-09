@@ -41,6 +41,16 @@ export type DisclosureOutcome =
   | { channel: 'chat'; posted_at: string; detail?: string }
   | { channel: 'bot_name_only'; posted_at?: string; detail?: string };
 
+/** Before the join is tried again (join-retry.ts): the attempt about to start, out of how many,
+ *  why, and when. Rides a repeat of the current status; meeting-api stores the latest at
+ *  `meeting.data.join_attempt`. Mirrors `#/$defs/JoinAttempt`. */
+export interface JoinAttempt {
+  attempt: number;
+  max_attempts: number;
+  cause: 'platform_refused' | 'join_screen_failed';
+  starts_at: string;
+}
+
 /** One lifecycle.v1 status report. `connection_id` + `status` always; the rest are
  *  state-dependent terminal forensics. Mirrors `#/$defs/LifecycleEvent`. */
 export interface LifecycleEvent {
@@ -79,6 +89,8 @@ export interface LifecycleEvent {
     timings?: { time_to_lobby_ms?: number; time_in_lobby_ms?: number; total_ms?: number };
     lobby_budget_ms?: number;
   };
+  /** Pre-admission: the join is about to be tried again (see `JoinAttempt`). */
+  join_attempt?: JoinAttempt;
   /** Post-admission, once: the outcome of the chat disclosure, on a repeated `active` event.
    *  meeting-api stores it at `meeting.data.disclosure` (first report wins). */
   disclosure?: DisclosureOutcome;

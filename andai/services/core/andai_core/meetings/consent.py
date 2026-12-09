@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as Tx
 
 from andai_core.db.models import ConsentRecord, Meeting
+from andai_core.meetings.bot_name import platform_bot_name
 
 PENDING = "pending"
 NO_REPORT = "no_report"
@@ -94,7 +95,7 @@ def apply(
         record = ConsentRecord(
             meeting_id=meeting.id,
             org_id=meeting.org_id,
-            bot_display_name=str(snapshot.get("bot_name") or ""),
+            bot_display_name=platform_bot_name(meeting.platform, str(snapshot.get("bot_name") or "")),
             disclosure_text=str(snapshot.get("disclosure_text") or ""),
             privacy_notice_url=str(snapshot.get("privacy_notice_url") or ""),
             disclosure_channel="bot_name_only",

@@ -10,12 +10,15 @@ keep running on the image they started with.
 The canary alert usually triggers this (`canaries.md`), and the next canary confirms the fix.
 
 **Not every failed join needs a hotfix.** Google Meet's bot check (the bot sent off to a Google
-marketing page before the lobby) is Google refusing this guest, not a changed join page. The bot
-detects it, reports `meet_bot_check_rejected` and never types into that page; andai shows the
-meeting as `blocked_by_policy`. The policy for it:
+marketing page before the lobby), or Google refusing the guest's "Ask to join" (the Meet page
+disconnects with an HTTP 403 and nobody in the meeting is asked), is Google refusing this guest,
+not a changed join page. The bot detects both, reports `meet_bot_check_rejected` and never types
+into a Google page; andai shows the meeting as `blocked_by_policy`. The policy for it:
 
-- munshi.ai does **not** re-dispatch automatically, and the bot does not retry; the user may paste
-  the link again in a few minutes;
+- the bot tries the join again by itself: three tries in all, 30 s and then 90 s apart
+  (`core/meetings/services/bot/src/join-retry.ts`), and the meeting page shows "Trying to join
+  again (attempt N of 3)" meanwhile. When every try is refused the meeting fails; munshi.ai does
+  **not** re-dispatch, and the user may paste the link again in a few minutes;
 - a canary that bounces counts as a failed run, so two bounces in a row open the canary alert;
 - repeated bounces from one host, in canaries or users' meetings (`docker logs` of a bot container
   shows "Google's bot check turned the guest away"), are an operator signal: the host's outbound

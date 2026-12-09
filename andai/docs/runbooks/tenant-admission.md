@@ -24,8 +24,11 @@ reason:
 | `blocked_by_policy` | The platform refused guests or bots outright: a tenant policy, Teams' disabled "Join now", Zoom's bot wall, Google Meet's bot check, a captcha. |
 | `auth_required` | The meeting accepts only signed-in users. |
 
-The bot never retries on its own. A participant who removes it keeps it out of that meeting link
-for 12 hours.
+The bot tries the join again by itself only when the platform turned it away before the lobby or
+its join screen did not load: three tries in all, 30 s and then 90 s apart, and the page shows which
+attempt it is on. It never retries after someone in the meeting refused or removed it, and munshi.ai
+never sends a new bot by itself. A participant who removes it keeps it out of that meeting link for
+12 hours.
 
 ## Microsoft Teams
 
@@ -92,12 +95,16 @@ participants, the notice relies on the bot's name (`bot_name_only`).
 **Google's bot check.** Before the lobby, Google can decide the guest is automated. It shows
 "Getting ready…" and then sends the tab to a Google marketing or sign-up page (for example
 `workspace.google.com/products/meet/`) instead of the lobby. Nobody in the meeting sees a request.
-The bot recognises that page, never types into it, and reports `meet_bot_check_rejected`;
-munshi.ai shows `blocked_by_policy`, and on Meet the page says "Google turned the bot away. Try
-again in a few minutes, or admit it from a different meeting." No Workspace setting controls this.
-What happens next:
+Google can also refuse the guest's "Ask to join" outright: the Meet page disconnects (an HTTP 403)
+and nobody in the meeting is asked. The bot recognises both, never types into a Google page, and
+reports `meet_bot_check_rejected`. What happens next:
 
-- munshi.ai does **not** send the bot again by itself; the user may paste the link again later;
+- the bot tries again, three tries in all (30 s, then 90 s apart); meanwhile the page shows
+  "Trying to join again (attempt N of 3)";
+- when every try is refused, munshi.ai shows `blocked_by_policy`, and on Meet the page says
+  "Google refused the bot's request to join each time it tried. Send it again in a few minutes, or
+  start a new meeting and send it there." No Workspace setting controls this. munshi.ai does **not**
+  send a new bot by itself; the user may paste the link again later;
 - canaries count a bounce as a failed run, like any other join failure (`canaries.md`);
 - repeated bounces from one host are an operator signal (the host's address may be flagged by
   Google): see `bot-hotfix.md`.

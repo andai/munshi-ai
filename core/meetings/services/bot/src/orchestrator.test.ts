@@ -524,6 +524,33 @@ async function main(): Promise<void> {
     check('missing port: not a raw property TypeError', !/Cannot read properties of undefined/.test(msg), msg);
   }
 
+  // ── a retried join: the notice repeats the current status, in order, and conforms ──
+  {
+    const lc = recordingSink();
+    const attempt = { attempt: 2, max_attempts: 3, cause: 'platform_refused' as const, starts_at: '2026-12-08T12:00:34.000Z' };
+    const retryingJoin: JoinDriver = {
+      async join(report, onRetry) {
+        await onRetry?.(attempt);                 // attempt 1 was refused before any lobby
+        await report('awaiting_admission');       // attempt 2 knocks
+        await report('active');
+        return 'admitted';
+      },
+      onRemoval() { return () => { /* */ }; }, async leave() { /* */ }, async withdraw() { /* */ },
+    };
+    const orch = createOrchestrator(inv(), { lifecycle: lc, join: retryingJoin, pipeline: noopPipeline(), acts: noopActs(), aloneness: noopAloneness() });
+    const done = orch.run();
+    await new Promise((r) => setTimeout(r, 20));
+    orch.stop('stopped');
+    await done;
+    const notice = lc.events.find((e) => e.join_attempt);
+    check('retry notice: emitted once', lc.events.filter((e) => e.join_attempt).length === 1);
+    check('retry notice: repeats the current status (joining)', notice?.status === 'joining', JSON.stringify(notice));
+    check('retry notice: carries the attempt as given', JSON.stringify(notice?.join_attempt) === JSON.stringify(attempt));
+    check('retry notice: lands before the lobby report', lc.events.indexOf(notice!) < lc.events.findIndex((e) => e.status === 'awaiting_admission'));
+    check('retry notice: sequence stays legal', allLegal(seq(lc.events)), seq(lc.events).join(' → '));
+    check('retry notice: every event conforms to lifecycle.v1', allConform(lc.events));
+  }
+
   if (failed) { console.error(`\n❌ orchestrator (L2): ${failed} check(s) FAILED.`); process.exit(1); }
   console.log('\n✅ orchestrator (L2): the meeting machine drives a schema-valid lifecycle.v1 sequence and routes transcript.v1 — offline, every port faked.');
 }

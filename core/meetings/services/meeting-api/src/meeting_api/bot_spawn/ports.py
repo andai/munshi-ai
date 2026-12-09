@@ -251,6 +251,12 @@ class MeetingRepo(Protocol):
         session."""
         ...
 
+    async def record_join_attempt(self, *, session_uid: str, join_attempt: dict) -> dict | None:
+        """Store the bot's retry notice at ``meeting.data.join_attempt`` for the meeting that owns
+        ``session_uid`` (the latest notice wins) and return the updated row, or ``None`` for an
+        unknown session. Never touches ``status`` (the notice rides a repeat of the current one)."""
+        ...
+
 
 @runtime_checkable
 class RuntimeClient(Protocol):

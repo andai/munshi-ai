@@ -54,6 +54,26 @@ meeting-api treats the repeated `active` as an idempotent replay for the state m
 the outcome at `meeting.data.disclosure`. The first report wins; later ones are ignored. Posting the
 notice never fails or delays the join: a sender error becomes `bot_name_only` with a `detail`.
 
+## `join_attempt` — the bot is trying the join again
+
+An optional `JoinAttempt` sent before the bot tries the join again, on a repeat of the status it
+already holds (`joining` or `awaiting_admission`). The bot retries only failures another try can
+change: the platform turning the knock away, or a join screen that failed before any lobby.
+
+```jsonc
+"join_attempt": {
+  "attempt":      2,                           // the attempt about to start
+  "max_attempts": 3,
+  "cause":        "platform_refused",          // platform_refused · join_screen_failed
+  "starts_at":    "2026-12-08T12:00:34.000Z"   // when it starts (after the pause)
+}
+```
+
+meeting-api treats the repeated status as an idempotent replay for the state machine, stores the
+block at `meeting.data.join_attempt` (the latest wins) and publishes a `meeting.status` frame so live
+viewers re-read the meeting. When the attempts run out the bot ends with the last attempt's
+`failed` event as usual.
+
 ## `join_evidence` — typed join-failure evidence (#1059, #1058)
 
 An **additive** field on a terminal `failed` event, riding this contract's liberal ingestion

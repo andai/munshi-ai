@@ -1,7 +1,7 @@
 // Words for andai-core's meeting values. The portal decides nothing here: every map is keyed by an
 // andai enum, and a value this file does not know is shown in a neutral form rather than guessed.
 
-import type { JoinFailureReason, Language, MeetingStatus, OutputLanguage, Platform, Section } from "@/lib/meetings";
+import type { JoinAttempt, JoinFailureReason, Language, MeetingStatus, OutputLanguage, Platform, Section } from "@/lib/meetings";
 
 export const PLATFORM_NAME: Record<Platform, string> = {
   google_meet: "Google Meet",
@@ -76,14 +76,31 @@ export const FAILURE: Record<JoinFailureReason, { title: string; text: string }>
   },
 };
 
-/** Google Meet's bot check (the bot sent off to a Google page) arrives as `blocked_by_policy`; on
- * Meet the words say so and what to do. munshi does not send the bot again by itself. */
-const MEET_POLICY_TEXT = "Google turned the bot away. Try again in a few minutes, or admit it from a different meeting.";
+/** Google refusing the bot (its bot check, or a refused "Ask to join") arrives as
+ * `blocked_by_policy`; on Meet the words say so and what to do. The bot has already tried the join
+ * again by itself before it gives up (`JoinAttempt`). */
+const MEET_POLICY_TEXT =
+  "Google refused the bot's request to join each time it tried. Send it again in a few minutes, or start a new meeting and send it there.";
 
 export function failureCopy(reason: string | null, platform?: string | null): { title: string; text: string } {
   const copy = FAILURE[reason as JoinFailureReason] ?? FAILURE.internal_error;
   if (reason === "blocked_by_policy" && platform === "google_meet") return { ...copy, text: MEET_POLICY_TEXT };
   return copy;
+}
+
+/** While the bot tries the join again: which attempt, why the last one failed, and when the next
+ * one starts. */
+export function retryCopy(attempt: JoinAttempt, platform: string): { title: string; text: string } {
+  const name = PLATFORM_NAME[platform as Platform] ?? "The platform";
+  const why =
+    attempt.cause === "platform_refused"
+      ? `${name} turned the bot away.`
+      : `The ${PLATFORM_NAME[platform as Platform] ?? "meeting"} join screen did not load.`;
+  const at = shortTime(attempt.starts_at);
+  return {
+    title: `Trying to join again (attempt ${attempt.attempt} of ${attempt.max_attempts})`,
+    text: at ? `${why} The bot tries again at ${at}.` : `${why} The bot is trying again.`,
+  };
 }
 
 /** How a finished meeting ended, per the platform's completion reason andai-core reports. */

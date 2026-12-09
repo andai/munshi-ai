@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from andai_core.db.models import JOIN_FAILURE_REASONS, MEETING_STATUSES
-from andai_core.meetings.status_map import Mapped, admit_instructions, map_platform
+from andai_core.meetings.bot_name import TEAMS_FALLBACK_GUEST_NAME, platform_bot_name, teams_guest_name
+from andai_core.meetings.status_map import JoinAttempt, Mapped, admit_instructions, map_platform
 
 API_V1 = (
     Path(__file__).resolve().parents[4] / "core" / "gateway" / "contracts" / "api.v1"
@@ -272,8 +273,81 @@ def test_completion_reason_falls_back_to_data() -> None:
 def test_admit_instructions_name_the_bot_and_the_platform_step(platform: str, must_mention: str) -> None:
     text = admit_instructions(platform, "munshi.ai (recording)")
     assert text is not None and must_mention in text
-    assert '"munshi.ai (recording)"' in text
+    # Named as the meeting shows the bot: Teams rejects the brackets (bot_name.py).
+    shown = "munshi.ai - recording" if platform == "teams" else "munshi.ai (recording)"
+    assert f'"{shown}"' in text
 
 
 def test_no_admit_instructions_for_an_unknown_platform() -> None:
     assert admit_instructions("jitsi", "bot") is None
+
+
+# ─── the bot's retry notice ───────────────────────────────────────────────────────────────────────
+
+NOTICE = {"attempt": 2, "max_attempts": 3, "cause": "platform_refused",
+          "starts_at": "2026-12-08T12:00:34Z"}
+
+
+@pytest.mark.parametrize("status", ["joining", "awaiting_admission"])
+def test_a_retry_notice_rides_a_status_still_trying(status: str) -> None:
+    mapped = map_platform(meeting(status, data={"join_attempt": NOTICE}))
+    assert mapped.join_attempt == JoinAttempt(2, 3, "platform_refused", "2026-12-08T12:00:34Z")
+    assert mapped.join_attempt.as_dict() == NOTICE
+
+
+def test_the_failure_keeps_how_far_the_retries_got() -> None:
+    last = {**NOTICE, "attempt": 3}
+    mapped = map_platform(meeting(
+        "failed", "awaiting_admission_rejected", failure_stage="joining",
+        data={"join_attempt": last,
+              "reason": "meet_bot_check_rejected: Google refused the join request"},
+    ))
+    assert (mapped.status, mapped.failure_reason) == ("failed", "blocked_by_policy")
+    assert mapped.join_attempt is not None and mapped.join_attempt.attempt == 3
+
+
+def test_an_admitted_meeting_drops_the_notice() -> None:
+    mapped = map_platform(meeting("active", start_time=STARTED, data={"join_attempt": NOTICE}))
+    assert mapped.status == "recording" and mapped.join_attempt is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "2",
+        {**NOTICE, "attempt": 1},
+        {**NOTICE, "attempt": 4},
+        {**NOTICE, "attempt": True},
+        {**NOTICE, "cause": "because"},
+        {**NOTICE, "starts_at": ""},
+    ],
+)
+def test_a_malformed_notice_is_ignored(bad) -> None:
+    assert map_platform(meeting("joining", data={"join_attempt": bad})).join_attempt is None
+
+
+# ─── the name the bot shows (mirrors msteams/display-name.test.ts) ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("configured", "on_teams"),
+    [
+        ("munshi.ai (recording)", "munshi.ai - recording"),
+        ("munshi.ai - recording", "munshi.ai - recording"),
+        ("Acme Notetaker [records]", "Acme Notetaker - records"),
+        ("O'Brien's bot", "O'Brien's bot"),
+        ("मुंशी (रिकॉर्डिंग)", "मुंशी - रिकॉर्डिंग"),
+        ("notes@acme.example", "notes@acme.example"),
+        ("(((", TEAMS_FALLBACK_GUEST_NAME),
+        ("", TEAMS_FALLBACK_GUEST_NAME),
+    ],
+)
+def test_teams_guest_name_matches_the_join(configured: str, on_teams: str) -> None:
+    assert teams_guest_name(configured) == on_teams
+
+
+def test_only_teams_adapts_the_name() -> None:
+    assert platform_bot_name("teams", "munshi.ai (recording)") == "munshi.ai - recording"
+    assert platform_bot_name("google_meet", "munshi.ai (recording)") == "munshi.ai (recording)"
+    assert platform_bot_name("zoom", "munshi.ai (recording)") == "munshi.ai (recording)"
+    assert platform_bot_name("teams", "") == ""

@@ -281,6 +281,29 @@ def raw_segment(n: int, *, completed: bool = True, text_: str | None = None) -> 
 # ─── the relay ────────────────────────────────────────────────────────────────────────────────────
 
 
+def test_a_retried_join_is_shown_while_the_bot_tries_again(world: World) -> None:
+    """The bot's retry notice (`data.join_attempt`) rides a repeat of the status it holds; the
+    relay sends it, and sends again when the next notice arrives."""
+    gateway, pid = world.harness.gateway, world.platform_id
+    notice = {"attempt": 2, "max_attempts": 3, "cause": "platform_refused",
+              "starts_at": "2026-10-28T06:00:34Z"}
+
+    with world.stream("lead") as events:
+        assert events.next()[1]["join_attempt"] is None
+        conn = world.stub.subscribed()
+
+        gateway.set(pid, status="joining")
+        gateway.set_data(pid, join_attempt=notice)
+        world.stub.push(conn, status_frame(pid, "joining"))
+        name, data = events.next()
+        assert (name, data["status"], data["join_attempt"]) == ("status", "dispatching", notice)
+
+        third = {**notice, "attempt": 3, "starts_at": "2026-10-28T06:02:10Z"}
+        gateway.set_data(pid, join_attempt=third)
+        world.stub.push(conn, status_frame(pid, "joining"))
+        assert events.next()[1]["join_attempt"] == third
+
+
 def test_status_and_transcript_reach_the_viewer_reshaped(world: World) -> None:
     gateway, pid = world.harness.gateway, world.platform_id
     sid = uuid.UUID(world.meeting_id)
@@ -288,7 +311,8 @@ def test_status_and_transcript_reach_the_viewer_reshaped(world: World) -> None:
     with world.stream("lead") as events:
         assert events.next() == ("status", {
             "status": "dispatching", "failure_reason": None, "end_reason": None,
-            "admit_instructions": None, "at": world.status_changed_at().isoformat(),
+            "admit_instructions": None, "join_attempt": None,
+            "at": world.status_changed_at().isoformat(),
         })
         conn = world.stub.subscribed()
         assert conn.key == world.key
